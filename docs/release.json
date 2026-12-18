@@ -1,6 +1,6 @@
 {
-  "version": "0.4.3",
-  "description": "GitHub Pages rama dev/main; teclado físico en calculadora; Google OAuth con URLs de producción, pruebas locales y callback Supabase diferenciadas. Corrección de actualización desde versiones anteriores y carga de dependencias en Live Server. Calculín, ayuda guiada y voz, calculadora flotante, catálogos de registros, integraciones y ajustes de auditoría e instalación. Barra móvil flotante de cinco accesos y logo que abre el menú lateral. Cierre configurable del aviso y menú de escritorio contraíble desde logo o flecha inferior. Ventanas de progreso por etapas para sincronización y actualización.",
+  "version": "0.4.4",
+  "description": "Persistencia de integraciones, autenticación y recuperación con formularios independientes, migraciones Supabase automatizadas mediante GitHub Actions. GitHub Pages rama dev/main; teclado físico en calculadora; Google OAuth con URLs de producción, pruebas locales y callback Supabase diferenciadas. Corrección de actualización desde versiones anteriores y carga de dependencias en Live Server. Calculín, ayuda guiada y voz, calculadora flotante, catálogos de registros, integraciones y ajustes de auditoría e instalación. Barra móvil flotante de cinco accesos y logo que abre el menú lateral. Cierre configurable del aviso y menú de escritorio contraíble desde logo o flecha inferior. Ventanas de progreso por etapas para sincronización y actualización.",
   "modules": [
     "Sistema",
     "Registros",
@@ -12,7 +12,9 @@
     "Carga inicial",
     "Calculadora",
     "Google OAuth",
-    "GitHub Pages"
+    "GitHub Pages",
+    "Autenticación",
+    "Base de datos"
   ],
   "releasedAt": null,
   "vendorLocal": false

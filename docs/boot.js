@@ -15,6 +15,6 @@
     message('Cargando herramientas de trabajo…');
     await Promise.all(deps.slice(0,4).map(dependency));
     await dependency(deps[4]);
-    await script('./patch.js');await script('./updates.js');await script('./enhancements.js');await script('./calculin.js');await script('./app.js');
+    await script('./patch.js');await script('./updates.js');await script('./enhancements.js');if(typeof applySavedCloudConfig==='function')applySavedCloudConfig();await script('./calculin.js');await script('./app.js');
   }catch(err){message('No se pudo abrir SITRA. Verificá tu conexión y volvé a cargar la página.');console.error(err)}
 })();

@@ -1,3 +1,9 @@
+# Versión 0.4.4
+- Conexión pública persistente y confirmación de guardado.
+- Formularios independientes de registro y recuperación; mensajes de diagnóstico.
+- Migraciones automáticas por GitHub Actions y control de publicación.
+- Consultar GUIA_044.md para habilitación inicial.
+
 # SITRA v0.4.0
 - Instalación PWA: contenido centrado.
 - Auditoría: nombres de módulos y acciones conocidas traducidos a español.

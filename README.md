@@ -1,3 +1,7 @@
+# SITRA 0.4.4
+
+**Guía vigente:** [GUIA_044.md](GUIA_044.md). Incluye automatización de migraciones, guardado de Integraciones y acceso.
+
 # SITRA PWA v0.4.3 — Calculín, Integraciones y navegación móvil
 
 Herramienta extraoficial para pruebas con datos ficticios. No sustituye SIME ni sistemas oficiales. Mantiene GitHub Pages, Supabase, modo offline, gestor de patches y EmailJS de v0.3.
@@ -18,7 +22,7 @@ Herramienta extraoficial para pruebas con datos ficticios. No sustituye SIME ni 
 
 ## IA gratuita opcional
 1. Crear API key de Gemini mediante Google AI Studio y elegir un modelo con cuota gratuita **realmente habilitada para tu proyecto y región**. No habilitar facturación si no deseas cargos. No se promete gratuidad ilimitada ni disponibilidad de un modelo determinado.
-2. Ejecutar la migración supabase/migrations/20261218_calculin.sql. Configurar GEMINI_API_KEY y GEMINI_MODEL exclusivamente en Supabase Edge Functions Secrets. Desplegar calculin e integration-status con verificación JWT activa. No publicar keys privadas.
+2. Ejecutar la migración supabase/migrations/20261218000002_calculin.sql. Configurar GEMINI_API_KEY y GEMINI_MODEL exclusivamente en Supabase Edge Functions Secrets. Desplegar calculin e integration-status con verificación JWT activa. No publicar keys privadas.
 3. En Sistema → Calculín habilitar asistente y activar "Permitir consultas a Gemini". El usuario marca el consentimiento de consulta externa en el chat. La función comprueba usuario activo, habilitación central, cuota, y solo recibe la pregunta escrita (no registros, correos ni documentos del sistema). Rechaza patrones evidentes de identificadores o datos personales; no es una garantía de anonimización. Usar únicamente dudas de funcionamiento sin información personal o administrativa.
 4. Límite propio 10 intentos por usuario y día, 50 del proyecto por día; límites del proveedor pueden ser menores. Se guardan únicamente ID de usuario y fecha del intento, no el texto. Si el proveedor falla, vuelve a la ayuda local. No se ha probado Gemini real ni ejecutado migraciones contra producción.
 5. La voz local y el asistente de preguntas frecuentes funcionan sin Supabase en demo. En modo offline de cloud, no se invoca Gemini.
@@ -26,7 +30,7 @@ Herramienta extraoficial para pruebas con datos ficticios. No sustituye SIME ni 
 ## Actualizar desde 0.3
 Esta versión agrega nuevos archivos JS, funciones y migración, por lo que se recomienda **una publicación manual inicial** del paquete completo. Antes, hacer respaldo. Conservar docs/config.js del proyecto actual (URL, anon/publishable key, demo false si corresponde), pero actualizar version a 0.4.3. Subir docs/ y .github/workflows/pages.yml, y los archivos backend. No subir planillas, secretos, respaldos ni datos reales. GitHub Pages → GitHub Actions. GitHub genera la versión cacheada por commit; desde Sistema → Actualizaciones → Buscar actualización o esperar nuevo service worker.
 
-Si Supabase es nuevo, ejecutar esquema base y migraciones en orden. Si ya está configurado v0.3, ejecutar únicamente la migración 20261218_calculin.sql; conservar historial, datos, claves y configuración de EmailJS. Si aún no instalaste v0.3, ejecutar además la migración de v0.3, actualizar las funciones updates, notify y send-auth-email conforme GUIA_V03.md. La lista de archivos permitidos en updates fue ampliada a los JS nuevos; desplegar actualización de esa Edge Function.
+Si Supabase es nuevo, ejecutar esquema base y migraciones en orden. Si ya está configurado v0.3, ejecutar únicamente la migración 20261218000002_calculin.sql; conservar historial, datos, claves y configuración de EmailJS. Si aún no instalaste v0.3, ejecutar además la migración de v0.3, actualizar las funciones updates, notify y send-auth-email conforme GUIA_V03.md. La lista de archivos permitidos en updates fue ampliada a los JS nuevos; desplegar actualización de esa Edge Function.
 
 ## Integraciones
 - Supabase: valida URL/clave publicable, prueba /auth/v1/settings y descarga config.js para la publicación. No modifica un proyecto activo automáticamente.
