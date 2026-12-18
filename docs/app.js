@@ -90,9 +90,9 @@ async function startCloud(session,{trusted=false,offer=true}={}){
    rememberLease(trusted);if(offer&&typeof resetNoticeSession==='function')resetNoticeSession();log('Inicio de sesión','Acceso');render();sync();if(offer)window.SITRA_PWA?.offer();return true;
  }catch{toast('No se pudo validar la sesión',true);return false}
 }
-async function google(){if(!accepted())return;if(!sb||!navigator.onLine)return toast('Google requiere Supabase e Internet',true);sessionStorage.setItem('accepted','yes');sessionStorage.setItem(trustKey,$('#trustedDevice')?.checked?'yes':'no');let {error}=await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}});if(error)toast(error.message,true)}
+async function google(){if(!accepted())return;if(!sb||!navigator.onLine)return toast('Google requiere Supabase e Internet',true);sessionStorage.setItem('accepted','yes');sessionStorage.setItem(trustKey,$('#trustedDevice')?.checked?'yes':'no');let {error}=await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:typeof oauthReturnUrl==='function'?oauthReturnUrl():location.origin+location.pathname}});if(error){sessionStorage.removeItem('accepted');sessionStorage.removeItem(trustKey);toast(error.message,true)}}
 async function signup(){if(!accepted())return;if(!sb)return toast('Alta real requiere Supabase y correo',true);let email=$('#email').value;let {error}=await sb.auth.signInWithOtp({email,options:{shouldCreateUser:true}});if(error)return toast(error.message,true);modal('Código de acceso',field('Código de 6 dígitos','otp','','text','maxlength="6" required'),async()=>{let {data,error}=await sb.auth.verifyOtp({email,token:$('#otp').value,type:'email'});if(error)return toast(error.message,true);modal('Definir contraseña',field('Contraseña nueva','np','','password','minlength="12" required'),async()=>{let {error}=await sb.auth.updateUser({password:$('#np').value});if(error)return toast(error.message,true);startCloud(data.session)},'Guardar')},'Verificar')}
-async function recover(){if(!sb)return toast('Recupero requiere Supabase',true);let {error}=await sb.auth.resetPasswordForEmail($('#email').value,{redirectTo:location.origin+location.pathname});toast(error?error.message:'Revisá tu correo',!!error)}
+async function recover(){if(!sb)return toast('Recupero requiere Supabase',true);let {error}=await sb.auth.resetPasswordForEmail($('#email').value,{redirectTo:typeof oauthReturnUrl==='function'?oauthReturnUrl():location.origin+location.pathname});toast(error?error.message:'Revisá tu correo',!!error)}
 async function logout(){
  if(!me)return;if(typeof resetNoticeSession==='function')resetNoticeSession();const pending=cloudConfigured&&db.queue.length;if(pending)toast('Los cambios pendientes quedan guardados; se enviarán al volver a iniciar sesión.');
  log('Cerrar sesión','Acceso');await sync();clearLease();window.SITRA_PWA?.nextLogin();if(sb){try{await sb.auth.signOut({scope:'local'})}catch{}}
@@ -171,7 +171,7 @@ window.addEventListener('online',()=>{status();sync()});window.addEventListener(
 theme();loginScreen();
 if(sb)sb.auth.onAuthStateChange((event,session)=>{
  if(event==='PASSWORD_RECOVERY')setTimeout(()=>modal('Recuperar contraseña',field('Nueva contraseña','np','','password','minlength="12" required'),async()=>{let {error}=await sb.auth.updateUser({password:$('#np').value});toast(error?error.message:'Contraseña actualizada',!!error);if(!error)startCloud(session)},'Guardar'),50);
- else if(event==='SIGNED_IN'&&sessionStorage.getItem('accepted')==='yes'&&!me){sessionStorage.removeItem('accepted');let trust=sessionStorage.getItem(trustKey)==='yes';setTimeout(()=>startCloud(session,{trusted:trust,offer:true}),50)}
+ else if((event==='SIGNED_IN'||event==='INITIAL_SESSION')&&session&&sessionStorage.getItem('accepted')==='yes'&&!me){sessionStorage.removeItem('accepted');let trust=sessionStorage.getItem(trustKey)==='yes';setTimeout(()=>startCloud(session,{trusted:trust,offer:true}),50)}
 });
 setTimeout(restoreSession,0);
 

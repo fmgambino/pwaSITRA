@@ -24,3 +24,8 @@ Incluye todas las mejoras de v0.4.0 más:
 - Meta mobile-web-app-capable agregada.
 - Gestor explica versión base, diferencias entre ZIP completo y patch, limitaciones del modo demo y pasos de actualización.
 - No cambia la clave del almacenamiento local ni se borran datos.
+
+# SITRA v0.4.3
+- Workflow compatible con dev (rama predeterminada) y main.
+- Google OAuth: URLs diferenciadas, callback dinámico, guía dentro de Integraciones.
+- Calculadora con teclado físico, Enter, Supr, Backspace y Esc. No captura campos ni modales ajenos.

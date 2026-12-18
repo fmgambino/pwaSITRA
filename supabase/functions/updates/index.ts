@@ -7,7 +7,7 @@ const ver=(x:unknown)=>typeof x==='string'&&/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(x
 const cmp=(a:string,b:string)=>{let x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++)if(x[i]!==y[i])return Math.sign(x[i]-y[i]);return 0};
 const hex=(b:ArrayBuffer)=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('');
 const b64=(s:string)=>btoa(String.fromCharCode(...new TextEncoder().encode(s)));
-function settings(){let repo=env('SITRA_GITHUB_REPO'),branch=env('SITRA_GITHUB_BRANCH')||'main',token=env('SITRA_GITHUB_TOKEN');if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||!/^[-\w.]+$/.test(branch)||!token)throw Error('Configurar repositorio, rama y token en Secrets');return {repo,branch,token}}
+function settings(){let repo=env('SITRA_GITHUB_REPO'),branch=env('SITRA_GITHUB_BRANCH')||(repo.toLowerCase()==='fmgambino/pwasitra'?'dev':'main'),token=env('SITRA_GITHUB_TOKEN');if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||!/^[-\w.]+$/.test(branch)||!token)throw Error('Configurar repositorio, rama y token en Secrets');return {repo,branch,token}}
 async function gh(cfg:ReturnType<typeof settings>,path:string,method='GET',body?:unknown){let r=await fetch('https://api.github.com/repos/'+cfg.repo+path,{method,headers:{Authorization:'Bearer '+cfg.token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});if(!r.ok)throw Error('GitHub HTTP '+r.status+' ('+method+' '+path.split('?')[0]+')');return r.json()}
 Deno.serve(async req=>{
  if(req.method==='OPTIONS')return new Response('ok',{headers:cors});

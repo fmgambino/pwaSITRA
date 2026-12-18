@@ -1,7 +1,7 @@
 name: Publicar SITRA en GitHub Pages
 on:
   push:
-    branches: [main]
+    branches: [dev, main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,12 +12,16 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
+    if: github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Preparar Pages
         uses: actions/configure-pages@v5
       - name: Empaquetar dependencias para uso offline
@@ -44,6 +48,7 @@ jobs:
           node --check docs/enhancements.js
           node --check docs/calculin.js
           node tests/boot-042.cjs
+          node tests/oauth-keyboard.cjs
           node tests/enhancements.cjs
           node tests/smoke.cjs
           node tests/sync-mock.cjs

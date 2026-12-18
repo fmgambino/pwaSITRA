@@ -1,4 +1,4 @@
-# SITRA PWA v0.4.2 — Calculín, Integraciones y navegación móvil
+# SITRA PWA v0.4.3 — Calculín, Integraciones y navegación móvil
 
 Herramienta extraoficial para pruebas con datos ficticios. No sustituye SIME ni sistemas oficiales. Mantiene GitHub Pages, Supabase, modo offline, gestor de patches y EmailJS de v0.3.
 
@@ -24,7 +24,7 @@ Herramienta extraoficial para pruebas con datos ficticios. No sustituye SIME ni 
 5. La voz local y el asistente de preguntas frecuentes funcionan sin Supabase en demo. En modo offline de cloud, no se invoca Gemini.
 
 ## Actualizar desde 0.3
-Esta versión agrega nuevos archivos JS, funciones y migración, por lo que se recomienda **una publicación manual inicial** del paquete completo. Antes, hacer respaldo. Conservar docs/config.js del proyecto actual (URL, anon/publishable key, demo false si corresponde), pero actualizar version a 0.4.2. Subir docs/ y .github/workflows/pages.yml, y los archivos backend. No subir planillas, secretos, respaldos ni datos reales. GitHub Pages → GitHub Actions. GitHub genera la versión cacheada por commit; desde Sistema → Actualizaciones → Buscar actualización o esperar nuevo service worker.
+Esta versión agrega nuevos archivos JS, funciones y migración, por lo que se recomienda **una publicación manual inicial** del paquete completo. Antes, hacer respaldo. Conservar docs/config.js del proyecto actual (URL, anon/publishable key, demo false si corresponde), pero actualizar version a 0.4.3. Subir docs/ y .github/workflows/pages.yml, y los archivos backend. No subir planillas, secretos, respaldos ni datos reales. GitHub Pages → GitHub Actions. GitHub genera la versión cacheada por commit; desde Sistema → Actualizaciones → Buscar actualización o esperar nuevo service worker.
 
 Si Supabase es nuevo, ejecutar esquema base y migraciones en orden. Si ya está configurado v0.3, ejecutar únicamente la migración 20261218_calculin.sql; conservar historial, datos, claves y configuración de EmailJS. Si aún no instalaste v0.3, ejecutar además la migración de v0.3, actualizar las funciones updates, notify y send-auth-email conforme GUIA_V03.md. La lista de archivos permitidos en updates fue ampliada a los JS nuevos; desplegar actualización de esa Edge Function.
 
@@ -43,10 +43,13 @@ Pie: Una idea de C.P. Carolina Juárez López & Desarrollada en conjunto con Ing
 ## Navegación móvil v0.4.1
 En pantallas de hasta 760 px se muestra un menú flotante inferior con cinco botones: Inicio, Registros, Notificaciones (contador), Perfil y Menú. El logo SITRA abre/cierra el menú lateral; se elimina el botón hamburguesa del header. En escritorio el logo y la flecha inferior alternan entre menú completo y compacto de iconos. Se recuerda la preferencia en ese navegador; el contenido y footer se ajustan al ancho disponible y el header conserva el ancho total. El menú lateral cierra al navegar, tocar fondo o Escape. Calculín y calculadora permanecen por encima de la barra inferior; se respeta el área segura del dispositivo. En escritorio no aparece la barra inferior.
 El aviso amarillo extraoficial tiene una X. Cerrar lo oculta durante la sesión y No molestar conserva la preferencia por usuario/navegador; se puede reactivar desde Sistema → Detalles. La aclaración continúa en los términos de uso.
-Si ya instalaste v0.4.0 y configuraste publicación de parches, podés probar el PATCH_SITRA_v0.4.1_Mobile.zip; de v0.3.0 instalar primero el paquete completo v0.4.2, no adjuntar ese patch directamente.
+Si ya instalaste v0.4.0 y configuraste publicación de parches, podés probar el PATCH_SITRA_v0.4.1_Mobile.zip; de v0.3.0 instalar primero el paquete completo v0.4.3, no adjuntar ese patch directamente.
 
 ## Progreso de operaciones
 Sincronizar manualmente, Buscar actualización y Publicar patch presentan etapas reales, barra y frases motivacionales; la sincronización automática continúa sin interrumpir al usuario. La publicación solicitada no equivale a despliegue confirmado. Los porcentajes representan etapas, no bytes transferidos.
 
 ## Corrección v0.4.2
 Live Server carga directamente las bibliotecas CDN, sin solicitar rutas vendor inexistentes. GitHub Actions prepara las bibliotecas y marca vendorLocal en release.json. Primera carga local requiere internet para funciones dependientes de esas librerías. El modo demostración no instala patches en archivos del proyecto; solo registra pruebas. Ver ACTUALIZAR_DESDE_030.md.
+
+## Actualización v0.4.3
+GitHub Pages usa la rama predeterminada dev del repositorio fmgambino/pwaSITRA (workflow dev/main), la calculadora admite teclado físico, Integraciones muestra las URLs OAuth correctas. Ver GUIA_GITHUB_GOOGLE_OAUTH.md.
