@@ -1,0 +1,10 @@
+.env
+.env.*
+*.sqlite
+*.sqlite3
+*.xls
+*.xlsx
+*.csv
+*backup*.json
+*respaldo*.json
+docs/vendor/

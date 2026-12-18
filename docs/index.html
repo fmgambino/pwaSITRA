@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="es"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#075d91"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>SITRA · Tesorería y Rendiciones</title>
+<link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./icon.svg">
+<link rel="apple-touch-icon" href="./icon-192.png"><link rel="stylesheet" href="./style.css">
+<script src="./pwa.js" defer></script><script src="./config.js" defer></script><script src="./boot.js" defer></script>
+</head><body><div id="root"><section class="boot"><img src="./icon-192.png" width="72" height="72" alt="SITRA"><h1>SITRA</h1><p id="boot-status">Preparando el espacio de trabajo…</p><noscript>Activá JavaScript en el navegador.</noscript></section></div>
+<dialog id="modal"><form method="dialog" id="modalform"><h2 id="modalTitle"></h2><div id="modalBody"></div><div class="actions"><button value="cancel" class="secondary" formnovalidate>Cancelar</button><button value="ok" class="primary" id="modalOK">Aceptar</button></div></form></dialog>
+<dialog id="install-dialog" aria-labelledby="install-title"><div class="install-panel"><div class="install-logo"><img src="./icon-192.png" width="64" height="64" alt="SITRA"></div><h2 id="install-title">Instalá SITRA en tu dispositivo</h2><p>Accedé desde tu escritorio o pantalla de inicio y continuá trabajando con los registros que hayan quedado disponibles sin conexión.</p><div class="install-benefits"><span>Acceso directo</span><span>Ventana independiente</span><span>Trabajo sin conexión</span></div><div class="install-actions"><button id="install-now" class="primary">Instalar ahora</button><button id="install-later" class="secondary">En otro momento</button><button id="install-never" class="link">No molestar</button></div><p id="install-help" class="muted" hidden></p></div></dialog>
+<div id="toast" role="status"></div></body></html>

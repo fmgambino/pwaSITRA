@@ -1,0 +1,59 @@
+name: Publicar SITRA en GitHub Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preparar Pages
+        uses: actions/configure-pages@v5
+      - name: Empaquetar dependencias para uso offline
+        shell: bash
+        run: |
+          mkdir -p docs/vendor
+          curl -fsSL --retry 3 'https://cdn.jsdelivr.net/npm/sweetalert2@11.17.2/dist/sweetalert2.all.min.js' -o docs/vendor/sweetalert2.all.min.js
+          curl -fsSL --retry 3 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js' -o docs/vendor/supabase.min.js
+          curl -fsSL --retry 3 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js' -o docs/vendor/xlsx.full.min.js
+          curl -fsSL --retry 3 'https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js' -o docs/vendor/jspdf.umd.min.js
+          curl -fsSL --retry 3 'https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.3/dist/jspdf.plugin.autotable.min.js' -o docs/vendor/jspdf.plugin.autotable.min.js
+          for f in docs/vendor/*.js; do test -s "$f"; done
+          node -e "const fs=require('fs'),p='docs/release.json',r=JSON.parse(fs.readFileSync(p,'utf8'));r.vendorLocal=true;fs.writeFileSync(p,JSON.stringify(r,null,2))"
+          # New commit = new atomic service-worker cache, including config.js.
+          sed -i "s/^const VERSION=.*/const VERSION='${GITHUB_SHA}';/" docs/sw.js
+      - name: Validar aplicación estática
+        run: |
+          node --check docs/app.js
+          node --check docs/sw.js
+          node --check docs/pwa.js
+          node --check docs/boot.js
+          node --check docs/updates.js
+          node --check docs/patch.js
+          node --check docs/enhancements.js
+          node --check docs/calculin.js
+          node tests/boot-042.cjs
+          node tests/enhancements.cjs
+          node tests/smoke.cjs
+          node tests/sync-mock.cjs
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+      - name: Publicar
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+
+
+

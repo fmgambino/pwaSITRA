@@ -1,0 +1,10 @@
+[functions.updates]
+verify_jwt = true
+[functions.notify]
+verify_jwt = false
+[functions.send-auth-email]
+verify_jwt = false
+[functions.calculin]
+verify_jwt = true
+[functions.integration-status]
+verify_jwt = true

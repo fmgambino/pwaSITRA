@@ -1,0 +1,16 @@
+{
+  "version": "0.4.2",
+  "description": "Corrección de actualización desde versiones anteriores y carga de dependencias en Live Server. Calculín, ayuda guiada y voz, calculadora flotante, catálogos de registros, integraciones y ajustes de auditoría e instalación. Barra móvil flotante de cinco accesos y logo que abre el menú lateral. Cierre configurable del aviso y menú de escritorio contraíble desde logo o flecha inferior. Ventanas de progreso por etapas para sincronización y actualización.",
+  "modules": [
+    "Sistema",
+    "Registros",
+    "Auditoría",
+    "Integraciones",
+    "Calculín",
+    "Navegación",
+    "Actualizaciones",
+    "Carga inicial"
+  ],
+  "releasedAt": null,
+  "vendorLocal": false
+}
