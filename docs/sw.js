@@ -1,4 +1,4 @@
-const VERSION='0.4.4';
+const VERSION='0.4.5';
 const PREFIX='sitra:'+self.registration.scope+':';
 const CACHE=PREFIX+VERSION;
 const ROOT=new URL('./',self.registration.scope);
@@ -37,3 +37,4 @@ self.addEventListener('fetch',event=>{
    try{let r=await fetch(req);if(r.ok)await cache.put(key,r.clone());return r}catch{return new Response('Offline',{status:503,statusText:'Offline'})}
  })());
 });
+

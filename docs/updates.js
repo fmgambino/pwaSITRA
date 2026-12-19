@@ -10,10 +10,21 @@ function updatePanel(){
 }
 function updateView(){let node=$('#updateHistory');if(!node)return;let rows=[...updateRows];if(!rows.some(r=>r.version===C.version&&r.status==='published'))rows.push(updateBaseline());node.innerHTML='<table><thead><tr><th>Versión / base</th><th>Detalle</th><th>Módulos</th><th>SuperAdmin</th><th>Fecha y hora</th><th>Estado</th><th>Acción</th></tr></thead><tbody>'+rows.map((r,i)=>'<tr><td><strong>v'+e(r.version)+'</strong><br><small>Base: '+e(r.base_version||'—')+'</small></td><td class="update-detail">'+e(r.description)+'</td><td>'+e((r.modules||[]).join(', '))+'</td><td>'+e(r.actor_name||'—')+(r.actor_email?'<br><small>'+e(r.actor_email)+'</small>':'')+'</td><td>'+e(r.created_at?fmt(r.created_at):'Sin registro')+'</td><td><span class="patch-state patch-'+e(r.status)+'">'+e(updateStatusLabels[r.status]||r.status)+'</span></td><td><button class="secondary" onclick="showUpdateDetail('+i+')">Ver</button></td></tr>').join('')+'</tbody></table>';window.updateDisplayed=rows}
 function showUpdateDetail(i){let r=window.updateDisplayed?.[i];if(!r)return;modal('Detalle de la actualización','<p><b>Versión:</b> '+e(r.version)+'</p><p><b>Versión base:</b> '+e(r.base_version)+'</p><p><b>Detalle:</b> '+e(r.description)+'</p><p><b>Módulos:</b> '+e((r.modules||[]).join(', '))+'</p><p><b>Responsable:</b> '+e(r.actor_name||'—')+' '+e(r.actor_email||'')+'</p><p><b>Fecha:</b> '+e(r.created_at?fmt(r.created_at):'—')+'</p><p><b>Estado:</b> '+e(updateStatusLabels[r.status]||r.status)+'</p><p><b>Publicado:</b> '+e(r.published_at?fmt(r.published_at):'—')+'</p><p><b>Archivo:</b> '+e(r.filename||'—')+'</p><p class="patch-hash"><b>SHA256 del ZIP (cliente):</b> '+e(r.zip_sha||'—')+'</p><p class="patch-hash"><b>Commit:</b> '+e(r.commit_sha||'—')+'</p><p><b>Resultado:</b> '+e(r.result||'—')+'</p>')}
+// supabase-js exposes a non-2xx function's Response on FunctionsHttpError.context.
+async function updateErrorMessage(data,error,fallback){
+ let detail=typeof data?.error==='string'?data.error.trim():'';
+ let response=error?.context,status=response?.status;
+ if(!detail&&typeof response?.clone==='function'){
+  try{let payload=await response.clone().json();if(typeof payload?.error==='string')detail=payload.error.trim();
+   else if(typeof payload?.message==='string')detail=payload.message.trim()}catch{/* Keep fallback for a non-JSON response. */}
+ }
+ if(!detail)detail=typeof error?.message==='string'&&error.message!=='Edge Function returned a non-2xx status code'?error.message:fallback;
+ return (Number.isInteger(status)?'HTTP '+status+': ':'')+detail.slice(0,360);
+}
 async function loadUpdateHistory(){
  if(!$('#updateHistory')||me?.role!=='SuperAdmin')return;
  if(!cloudConfigured){updateRows=updateLocal();updateView();return}
- try{if(!sb||!navigator.onLine)throw Error('Sin conexión');let {data,error}=await sb.functions.invoke('updates',{body:{action:'list'}});if(error||!data?.ok)throw Error(data?.error||error?.message||'No se pudo consultar');updateRows=data.rows;$('#updateMessage').textContent='Historial centralizado en Supabase.'}catch(err){$('#updateMessage').textContent='Historial central no disponible. Verificá migración, función y conexión. '+err.message;updateRows=[]}updateView()
+ try{if(!sb||!navigator.onLine)throw Error('Sin conexión');let {data,error}=await sb.functions.invoke('updates',{body:{action:'list'}});if(error||!data?.ok)throw Error(await updateErrorMessage(data,error,'No se pudo consultar el historial'));updateRows=data.rows;$('#updateMessage').textContent='Historial centralizado en Supabase.'}catch(err){$('#updateMessage').textContent='Historial central no disponible. Verificá migración, función y conexión. '+err.message;updateRows=[]}updateView()
 }
 async function readUpdatePatch(input){
  patchPreview=null;let box=$('#patchPreview');if(!box)return;box.innerHTML='';if(!input.files?.[0])return;
@@ -25,7 +36,7 @@ async function publishUpdatePatch(){
  if(!patchPreview||updateBusy||me?.role!=='SuperAdmin')return;let progress=processPopup('Publicando actualización');if(!progress)return;updateBusy=true;let p=patchPreview,m=p.manifest;progress.step(20,'Verificando versión y patch');
  try{
   if(!cloudConfigured){let rows=updateLocal();if(rows.some(x=>x.zip_sha===p.zipSha))throw Error('Este patch ya fue registrado');rows.unshift({id:uid(),version:m.version,base_version:m.baseVersion,description:m.description,modules:m.modules,actor_name:me.name,actor_email:me.email,created_at:now(),filename:p.filename,zip_sha:p.zipSha,status:'validated',result:'Prueba local. No se aplicaron archivos.'});localStorage.setItem(updateKey(),JSON.stringify(rows));log('Validar patch','Actualizaciones',m.version);progress.finish('Validación de demostración registrada. No se publicó ni instaló código.')}
-  else{if(!navigator.onLine||!sb)throw Error('Publicar requiere conexión a Supabase');progress.step(55,'Enviando patch al servidor de publicación');let {data,error}=await sb.functions.invoke('updates',{body:{action:'publish',...p}});if(error||!data?.ok)throw Error(data?.error||error?.message||'Publicación no confirmada');progress.step(90,'Solicitud confirmada por el servidor');progress.finish('Publicación solicitada. Revisá el historial y GitHub Pages hasta confirmar el despliegue.','wait')}
+  else{if(!navigator.onLine||!sb)throw Error('Publicar requiere conexión a Supabase');progress.step(55,'Enviando patch al servidor de publicación');let {data,error}=await sb.functions.invoke('updates',{body:{action:'publish',...p}});if(error||!data?.ok)throw Error(await updateErrorMessage(data,error,'Publicación no confirmada'));progress.step(90,'Solicitud confirmada por el servidor');progress.finish('Publicación solicitada. Revisá el historial y GitHub Pages hasta confirmar el despliegue.','wait')}
   patchPreview=null;if($('#patchFile'))$('#patchFile').value='';if($('#patchPreview'))$('#patchPreview').innerHTML='';
  }catch(err){progress.finish(err.message,'error')}finally{updateBusy=false;loadUpdateHistory()}
 }
