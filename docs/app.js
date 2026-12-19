@@ -14,7 +14,7 @@ function showLegal(k){modal({terms:'Términos y condiciones',privacy:'Política 
 function persist(){try{localStorage.setItem(leaseKey+':data:'+key,JSON.stringify(db))}catch{toast('Almacenamiento local lleno',true)}}
 function load(){try{db=JSON.parse(localStorage.getItem(leaseKey+':data:'+key))||{items:{},queue:[],conflicts:[]}}catch{db={items:{},queue:[],conflicts:[]}}if(!cloudConfigured)db.queue=[]}
 function save(kind,data,id=uid(),deleted=false,noLog=false){if(cloudConfigured&&(!offlineLease||offlineLease.expires<Date.now())&&!cloudConnected){toast('La sesión offline venció. Conectate a Internet.',true);return null}let old=db.items[id],pending=db.queue.find(x=>x.id===id),r={id,kind,data,deleted,rev:old?.rev||0,base_rev:pending?.base_rev??old?.rev??0,op:uid(),updated:now()};db.queue=db.queue.filter(x=>x.id!==id);if(cloudConfigured)db.queue.push(r);else{r.rev=(old?.rev||0)+1;r.base_rev=r.rev}db.items[id]=r;persist();if(!noLog&&kind!=='audit')log(deleted?'Eliminar':old?'Editar':'Crear',kind,id);sync();return id}
-function log(action,area,detail=''){if(typeof uiSpanish==='function'){action=uiSpanish(action);area=uiSpanish(area)}if(me&&cloudConfigured&&!cloudConnected)return;if(me&&sb){sb.rpc('sitra_event',{action_name:action,area_name:area,detail_text:detail}).then(()=>{});sb.functions.invoke('activity-notify',{body:{action,area,detail}}).then(()=>{});return}if(me&&!cloudConfigured)save('audit',{actor:me.name,action,area,detail,at:now()},uid(),false,true)}
+function log(action,area,detail=''){if(typeof uiSpanish==='function'){action=uiSpanish(action);area=uiSpanish(area)}if(me&&cloudConfigured&&!cloudConnected)return;if(me&&sb){sb.rpc('sitra_event',{action_name:action,area_name:area,detail_text:detail}).then(()=>{});return}if(me&&!cloudConfigured)save('audit',{actor:me.name,action,area,detail,at:now()},uid(),false,true)}
 function seed(){if(Object.keys(db.items).length)return;[['EXP-2026-001','Rendición de movilidad',185000,'Tesorería','Pendiente','2026-12-16'],['EXP-2026-002','Orden de pago',320500,'Contaduría','En otra oficina','2026-12-22'],['EXP-2026-003','Compra de insumos',98000,'Tesorería','Rendido','2026-12-20'],['EXP-2026-004','Fondo permanente',450000,'Rendición de Cuentas','En revisión','2026-12-23']].forEach((r,i)=>{let id='00000000-0000-4000-8000-00000000000'+i;db.items[id]={id,kind:'record',data:{expediente:r[0],fecha:'2026-12-14',concepto:r[1],importe:r[2],oficina:r[3],estado:r[4],vencimiento:r[5]},rev:0,updated:now()}});persist()}
 async function sync(report){
   const step=typeof report==="function"?report:()=>{};
@@ -145,7 +145,58 @@ function photo(){let i=document.createElement('input');i.type='file';i.accept='i
 function changePassword(){if(!sb)return toast('Requiere Supabase',true);modal('Cambiar contraseña',field('Nueva contraseña','np','','password','minlength="12" required'),async()=>{let {error}=await sb.auth.updateUser({password:$('#np').value});toast(error?error.message:'Contraseña actualizada',!!error)},'Guardar')}
 function notices(){showTable(heading('Notificaciones','Bandeja y comunicaciones',btn('Nueva notificación','plus','editNotice()','primary')),notifications().map(n=>({...n,read:(n.readBy||[]).includes(me.email)?'Leída':'Nueva'})),noticeCols,'notification',r=>ib('check',"readNotice('"+r.id+"')",'Marcar leída')+((r.from===me.email||me.role==='SuperAdmin')?ib('edit',"editNotice('"+r.id+"')",'Editar')+ib('trash',"remove('notification','"+r.id+"')",'Eliminar'):''),['Leída','Nueva'])}
 function readNotice(id){let n=list('notification').find(x=>x.id===id);save('notification',{...n,readBy:[...new Set([...(n.readBy||[]),me.email])]},id);render()}
-function editNotice(id){let n=list('notification').find(x=>x.id===id)||{};modal('Notificación',field('Asunto','nt',n.title,'text','required')+field('Destinatario (correo o Todos)','nr',n.to||'Todos','text','required')+'<label class="field">Mensaje<textarea id="nm" required>'+e(n.message)+'</textarea></label><p class="muted">El correo real requiere configurar el servicio de notificaciones.</p>',()=>{save('notification',{title:$('#nt').value,to:$('#nr').value,message:$('#nm').value,from:n.from||me.email,created:n.created||now(),readBy:[]},id);render()},'Enviar')}
+function noticeRecipients(){
+ const users=cloudConfigured?(allowed('users')?list('user_view'):[]):[{name:me.name,email:me.email,active:true},...list('account')];
+ const seen=new Set();
+ return users.filter(u=>{
+  const email=String(u.email||'').trim(),key=email.toLowerCase();
+  if(u.active!==true||!email||seen.has(key))return false;
+  seen.add(key);return true;
+ }).sort((a,b)=>String(a.name||a.email).localeCompare(String(b.name||b.email),'es'));
+}
+function selectedNoticeRecipients(all,boxes,manual=''){
+ if(all)return ['Todos'];
+ const addresses=new Map();
+ for(const box of boxes)if(box.checked)addresses.set(box.value.toLowerCase(),box.value);
+ const email=manual.trim();
+ if(!addresses.size&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))addresses.set(email.toLowerCase(),email);
+ return [...addresses.values()];
+}
+function editNotice(id){
+ const n=id?list('notification').find(x=>x.id===id):null;
+ if(id&&(!n||(n.from!==me.email&&me.role!=='SuperAdmin')))return toast('No podés editar esta notificación.',true);
+ const users=n?[]:noticeRecipients();
+ const recipients=n?'<p class="muted">Destinatario original: <b>'+e(n.to)+'</b></p>':
+ '<fieldset class="notice-recipients"><legend>Destinatarios</legend><label class="notice-option"><input type="checkbox" id="noticeAll"><span>Todos los usuarios activos</span></label>'+
+ (users.length?'<div class="notice-recipient-list">'+users.map(u=>'<label class="notice-option"><input type="checkbox" data-notice-user value="'+e(String(u.email).trim())+'"><span>'+e(u.name||u.email)+(u.name?'<small>'+e(u.email)+'</small>':'')+'</span></label>').join('')+'</div>':
+ '<p class="muted">No hay un listado de usuarios activos disponible para tu sesión. Podés indicar un correo conocido o elegir Todos.</p>'+field('Correo de un destinatario','noticeManual','','email'))+
+ '<p class="muted" id="noticeCount" role="status">Ningún destinatario seleccionado.</p></fieldset>';
+ const sender=me.id;
+ const checked=()=>Array.from(document.querySelectorAll('#modalBody input[data-notice-user]'));
+ const targets=()=>n?[n.to]:selectedNoticeRecipients($('#noticeAll')?.checked,checked(),$('#noticeManual')?.value||'');
+ modal('Notificación',field('Asunto','nt',n?.title,'text','required')+recipients+
+ '<label class="field">Mensaje<textarea id="nm" required>'+e(n?.message)+'</textarea></label><p class="muted">El envío de correo depende de la configuración del servicio.</p>',()=>{
+  if(me?.id!==sender||!allowed('bell'))return;
+  const title=$('#nt').value.trim(),message=$('#nm').value.trim(),to=targets();
+  if(!title||!message||!to.length)return toast('Completá el asunto, el mensaje y los destinatarios.',true);
+  const created=n?.created||now();
+  for(const recipient of to){
+   if(!save('notification',{title,to:recipient,message,from:n?.from||me.email,created,readBy:[]},n?.id))break;
+  }
+  render();
+ },n?'Guardar cambios':'Enviar');
+ $('#modal').returnValue='';
+ const all=$('#noticeAll'),manual=$('#noticeManual'),count=$('#noticeCount');
+ const refresh=()=>{
+  const to=targets();
+  if(count)count.textContent=all?.checked?'Envío a todos los usuarios activos.':to.length===1?'1 destinatario seleccionado.':to.length+' destinatarios seleccionados.';
+  $('#modalOK').disabled=!to.length||!$('#nt').value.trim()||!$('#nm').value.trim();
+ };
+ if(all)all.onchange=()=>{for(const box of checked())box.checked=all.checked;if(manual)manual.disabled=all.checked;refresh()};
+ for(const box of checked())box.onchange=()=>{if(!box.checked&&all.checked)all.checked=false;refresh()};
+ if(manual)manual.oninput=refresh;
+ $('#nt').oninput=refresh;$('#nm').oninput=refresh;refresh();
+}
 function audit(){showTable(heading('Auditoría','Registro de eventos · hora Argentina'),list('audit').map(r=>({...r,action:typeof uiSpanish==='function'?uiSpanish(r.action):r.action,area:typeof uiSpanish==='function'?uiSpanish(r.area):r.area})).sort((a,b)=>b.at.localeCompare(a.at)),auditCols,'audit',null)}
 function system(){let h=heading('Sistema','Configuración exclusiva del SuperAdmin')+'<div class="tabs" style="margin:18px 0">'+['Detalles','Zona horaria','Respaldo','Actualizaciones','Calculín'].map(x=>'<button class="'+(tab===x?'active':'secondary')+'" onclick="tab=\''+x+'\';system()">'+x+'</button>').join('')+'</div><section class="panel">';if(tab==='Detalles')h+=field('Título','st',settings.title)+field('Subtítulo','ss',settings.subtitle)+field('Logo','sl',settings.logo)+field('Favicon','sf',settings.favicon)+field('Icono app (referencia)','si',settings.appIcon)+field('Footer','sft',settings.footer)+btn('Guardar','check','saveSettings()','primary')+(typeof resetNoticePreference==='function'?btn('Reactivar aviso','refresh','resetNoticePreference()'):'');if(tab==='Zona horaria')h+='<h2>Argentina</h2><p>America/Argentina/Tucuman · UTC−03:00.</p>';if(tab==='Respaldo')h+='<h2>Respaldo local</h2><p>Registros, cola y conflictos. Para respaldo integral consultar README.</p>'+btn('Descargar JSON','download','backup()','primary');if(tab==='Actualizaciones')h+=updatePanel();if(tab==='Calculín')h+=assistantSettings();$('#content').innerHTML=h+'</section>';if(tab==='Actualizaciones')loadUpdateHistory()}
 function saveSettings(){save('config',{...(list('config')[0]||{}),title:$('#st').value,subtitle:$('#ss').value,logo:$('#sl').value,favicon:$('#sf').value,appIcon:$('#si').value,footer:$('#sft').value},'00000000-0000-4000-8000-000000000040');render()}
