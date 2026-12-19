@@ -78,7 +78,7 @@ window.addEventListener('resize',applyDesktopSidebar);
 
 const progressPhrases=['Cada pequeño avance cuenta.','El trabajo organizado hace la diferencia.','Un paso más hacia una gestión eficiente.','¡Gracias por tu compromiso!'];
 let activeProgress=null;
-function processPopup(title){if(activeProgress)return null;const dia=document.createElement('dialog');dia.className='process-dialog';dia.setAttribute('aria-label',title);dia.innerHTML='<div class="process-icon">'+icon('refresh')+'</div><h2>'+e(title)+'</h2><p class="process-stage" role="status">Preparando…</p><progress max="100" value="0" aria-label="Progreso por etapas"></progress><p class="process-percent">0 % · por etapas</p><p class="process-phrase"></p><button class="primary" type="button" hidden>Cerrar</button>';document.body.append(dia);let stage=dia.querySelector('.process-stage'),bar=dia.querySelector('progress'),percent=dia.querySelector('.process-percent'),phrase=dia.querySelector('.process-phrase'),button=dia.querySelector('button');let i=0,done=false;phrase.textContent=progressPhrases[i];const timer=setInterval(()=>{phrase.textContent=progressPhrases[++i%progressPhrases.length]},2500);dia.addEventListener('cancel',ev=>{ev.preventDefault();if(done)button.click()});dia.showModal();const control={step(n,msg){bar.value=n;percent.textContent=n+' % · por etapas';stage.textContent=msg},finish(msg,kind='ok',onClose){clearInterval(timer);done=true;dia.dataset.result=kind;stage.textContent=msg;phrase.textContent=kind==='ok'?'¡Buen trabajo!':kind==='queued'?'No vuelvas a subir el parche mientras GitHub lo procesa.':kind==='wait'?'Podés continuar cuando esté disponible la conexión.':'Intentá nuevamente cuando sea posible.';if(kind==='ok'){bar.value=100;percent.textContent='100 % · proceso finalizado'}else percent.textContent=kind==='queued'?'En publicación · esperando GitHub':'Proceso sin completar';button.hidden=false;button.textContent=onClose?'Continuar':'Cerrar';button.onclick=()=>{dia.close();dia.remove();activeProgress=null;if(onClose)onClose()}}};activeProgress=control;return control}
+function processPopup(title){if(activeProgress)return null;const dia=document.createElement('dialog');dia.className='process-dialog';dia.setAttribute('aria-label',title);dia.innerHTML='<div class="process-icon">'+icon('refresh')+'</div><h2>'+e(title)+'</h2><p class="process-stage" role="status">Preparando…</p><progress max="100" value="0" aria-label="Progreso por etapas"></progress><p class="process-percent">0 % · por etapas</p><p class="process-phrase"></p><button class="primary" type="button" hidden>Cerrar</button>';document.body.append(dia);let stage=dia.querySelector('.process-stage'),bar=dia.querySelector('progress'),percent=dia.querySelector('.process-percent'),phrase=dia.querySelector('.process-phrase'),button=dia.querySelector('button');let i=0,done=false;phrase.textContent=progressPhrases[i];const timer=setInterval(()=>{phrase.textContent=progressPhrases[++i%progressPhrases.length]},2500);dia.addEventListener('cancel',ev=>{ev.preventDefault();if(done)button.click()});dia.showModal();const control={isOpen:()=>dia.open&&dia.isConnected,step(n,msg){bar.value=n;percent.textContent=n+' % · por etapas';stage.textContent=msg},finish(msg,kind='ok',onClose){clearInterval(timer);done=true;dia.dataset.result=kind;stage.textContent=msg;phrase.textContent=kind==='ok'?'¡Buen trabajo!':kind==='queued'?'No vuelvas a subir el parche mientras GitHub lo procesa.':kind==='wait'?'Podés continuar cuando esté disponible la conexión.':'Intentá nuevamente cuando sea posible.';if(kind==='ok'){bar.value=100;percent.textContent='100 % · proceso finalizado'}else percent.textContent=kind==='queued'?'En publicación · esperando GitHub':'Proceso sin completar';button.hidden=false;button.textContent=onClose?(title==='Publicando actualización'?'Cerrar y recargar':'Continuar'):'Cerrar';button.onclick=()=>{dia.close();dia.remove();activeProgress=null;if(onClose)onClose()}}};activeProgress=control;return control}
 const processDelay=ms=>new Promise(r=>setTimeout(r,ms));
 async function waitProcess(test,timeout=25000){const start=Date.now();while(!test()){if(Date.now()-start>timeout)throw Error('El proceso sigue pendiente o excedió el tiempo de espera.');await processDelay(125)}}
 async function manualSync(){let p=processPopup('Sincronizando SITRA');if(!p)return;try{p.step(10,'Verificando conexión y datos pendientes');if(!me)throw Error('Iniciá sesión primero.');if(!cloudConfigured){persist();await processDelay(300);p.finish('Modo demostración: datos guardados en este dispositivo. No se enviaron a Supabase.');return}if(!navigator.onLine||!sb){p.finish('Sin conexión a Supabase. Los cambios quedan pendientes en este dispositivo.','wait');return}await waitProcess(()=>!syncing);let attempts=0;do{await sync((n,m)=>p.step(n,m));if(!me||!cloudConnected)break;if(db.queue.length){p.step(90,'Procesando el siguiente lote de registros');await waitProcess(()=>!syncing)}}while(db.queue.length&&++attempts<20);if(!me||!cloudConnected)p.finish('No se confirmó la sincronización. Los cambios pendientes se mantienen localmente.','wait');else if(db.queue.length||db.conflicts.length)p.finish(db.queue.length+' pendientes · '+db.conflicts.length+' conflictos. Revisá el estado de sincronización.','wait');else p.finish('Datos sincronizados correctamente. Sin registros pendientes.','ok',()=>{if(me)render()})}catch(err){p.finish(err.message,'error')}}
@@ -123,3 +123,233 @@ function saveEmailRefs(){if(me?.role!=='SuperAdmin')return;try{let service=$('#i
 
 function resetDeviceConnection(){ask('Restablecer conexión local','Se quitará la configuración guardada solo en este navegador. No se borrarán registros ni se modificarán usuarios en Supabase.',async()=>{try{if(sb)await sb.auth.signOut({scope:'local'});localStorage.removeItem(deviceConnectionKey());clearLease();sessionStorage.removeItem('accepted');sessionStorage.removeItem(trustKey);location.reload()}catch(err){toast('No se pudo restablecer la conexión.',true)}})}
 
+
+/* Internal chat. Content is kept in memory and the server checks membership on every operation. */
+const SitraChat=(()=>{
+ const emojiGroups={'Caras':'😀 😃 😄 😁 😆 😅 😂 🤣 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😋 😜 🤪 🤔 🤨 😐 😑 😏 😒 🙄 😬 😮 😴 😌 😔 😢 😭 😤 😡 🤯 😳 🥺 😱 😎 🤓 🫡 🤗 🫠 🤫 🧐 😕 😅','Gestos':'👋 👍 👎 👌 ✌️ 🤞 🤟 🤘 🤝 🙌 👏 🙏 💪 🤙 👉 👈 👆 👇 👀 🫶 ✋ 🤚 🙋','Corazones':'❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 💖 💕 💓 💞 💗 💘 💝','Trabajo':'✅ ❌ ⚠️ ❗ ❓ 💡 📌 📎 📁 📄 📋 📅 ⏰ 📊 📈 💻 🔍 🔔 📝 📥 📤 🔒 ☑️','Festejos':'🎉 🎊 🎈 🎁 🥳 ✨ ⭐ 🌟 🔥 💯 🏆 🥇 🎯 🚀 🌈 ☀️ ☕ 🧉','Banderas':'🇦🇷 🇺🇾 🇨🇱 🇧🇷 🇵🇪 🇵🇾 🇧🇴 🇨🇴 🇲🇽 🇪🇸'};
+ const extensions=new Set('png jpg jpeg gif webp pdf doc docx xls xlsx csv txt ppt pptx odt ods zip rar'.split(' '));
+ const maxFile=5*1024*1024;
+ let owner,enabled=false,checking=false,stateError='',fab,dialog,ui,room=null,people=[],rooms=[],messages=[],older=[],directoryBusy=false,listBusy=false,sending=false,adminBusy=false,pulse=0,poll=0,beat=0,epoch=0,request=0,extraDialog,previousFocus;
+ const urls=new Set();
+ const get=(tag,text,cls)=>{const x=document.createElement(tag);if(text!=null)x.textContent=text;if(cls)x.className=cls;return x};
+ function button(label,action,cls='secondary'){const x=get('button',label,cls);x.type='button';x.addEventListener('click',action);return x}
+ function active(){return !!(me?.id&&cloudConfigured&&sb&&cloudConnected&&!accountPending)}
+ function current(token){return token===epoch&&active()&&me.id===owner}
+ async function rpc(action,payload={},token=epoch){
+  const client=sb;if(!current(token))throw Error('El chat requiere una sesión activa y conexión a Supabase.');
+  const {data,error}=await client.rpc('sitra_chat',{p_action:action,p_payload:payload});
+  if(!current(token)||client!==sb)throw Error('La sesión de chat cambió.');
+  if(error)throw Error(error.code==='PGRST202'?'No está instalada la migración del chat.':(error.message||'No se pudo conectar al chat.'));
+  return data;
+ }
+ function say(message=''){if(ui)ui.status.textContent=message}
+ function clearUrls(){for(const u of urls)URL.revokeObjectURL(u);urls.clear()}
+ function clearScreen(){
+  const groupWindow=extraDialog,chatWindow=dialog;extraDialog=null;dialog=null;groupWindow?.close();groupWindow?.remove();chatWindow?.close();chatWindow?.remove();
+  ui=null;room=null;people=[];rooms=[];messages=[];older=[];sending=false;request++;directoryBusy=false;listBusy=false;clearUrls();
+ }
+ function clearSession(){
+  epoch++;owner=null;enabled=false;checking=false;stateError='';pulse=0;poll=0;beat=0;
+  clearScreen();fab?.remove();fab=null;
+ }
+ function paintState(){
+  if(!active()||!enabled){fab?.remove();fab=null;if(dialog)clearScreen()}
+  else if(!fab){fab=button('💬',open,'sitra-chat-fab');fab.setAttribute('aria-label','Abrir chat interno');fab.title='Chat interno';document.body.append(fab)}
+  const ctrl=document.getElementById('sitra-chat-setting'),status=document.getElementById('sitra-chat-setting-result');
+  if(ctrl){ctrl.checked=enabled;ctrl.disabled=!active()||checking||adminBusy||!!stateError}
+  if(status)status.textContent=active()?(stateError||(checking?'Consultando…':enabled?'Habilitado para usuarios activos.':'Deshabilitado.')):'Disponible al conectar con Supabase.';
+ }
+ async function state(force=false){
+  if(!active()||checking||adminBusy||(!force&&Date.now()-beat<30000))return;
+  const version=epoch;checking=true;beat=Date.now();paintState();
+  try{const data=await rpc('heartbeat',{},version);if(current(version)){enabled=data?.enabled===true;stateError=''}}
+  catch(err){if(current(version)){enabled=false;stateError=err.message}}
+  finally{if(current(version)){checking=false;paintState()}}
+ }
+ function mount(){
+  if(!active()){if(owner||dialog||fab)clearSession();paintState();return}
+  if(owner!==me.id){clearSession();owner=me.id}
+  paintState();
+  if(!document.hidden)void state();
+ }
+ function periodic(){
+  if(!active()){if(owner)mount();return}
+  if(document.hidden)return;
+  mount();
+  if(!dialog?.open||!enabled)return;
+  if(Date.now()-pulse>14000){pulse=Date.now();void refreshSidebar()}
+  if(room&&Date.now()-poll>4500){poll=Date.now();void refreshMessages()}
+ }
+ function settingsHtml(){return '<section class="sitra-chat-config"><h3>Chat interno</h3><label><input id="sitra-chat-setting" type="checkbox"> Habilitar chat para usuarios activos</label><p id="sitra-chat-setting-result" role="status" class="muted"></p><small>Al apagarlo se bloquea el acceso sin borrar mensajes y archivos.</small></section>'}
+ function bindSettings(){
+  const ctrl=document.getElementById('sitra-chat-setting');if(!ctrl||me?.role!=='SuperAdmin')return;
+  mount();if(stateError&&!checking)void state(true);
+  ctrl.addEventListener('change',async()=>{
+   if(adminBusy)return;
+   const version=epoch,desired=ctrl.checked;adminBusy=true;paintState();
+   try{const result=await rpc('configure',{enabled:desired},version);if(current(version)){enabled=result?.enabled===true;stateError='';beat=0;toast(enabled?'Chat interno habilitado':'Chat interno deshabilitado')}}
+   catch(err){if(current(version))toast(err.message,true)}
+   finally{adminBusy=false;if(current(version))paintState()}
+  });
+ }
+ function open(){
+  if(!active()||!enabled||dialog?.open)return;
+  previousFocus=document.activeElement;
+  dialog=get('dialog',null,'sitra-chat');
+  dialog.setAttribute('aria-label','Chat interno');
+  const header=get('header',null,'sitra-chat-head');header.append(get('h2','Chat interno'),button('Cerrar',()=>dialog?.close()));
+  const grid=get('div',null,'sitra-chat-grid'),sidebar=get('aside',null,'sitra-chat-sidebar'),body=get('section',null,'sitra-chat-thread');
+  const conversationList=get('div'),peopleList=get('div'),roomTitle=get('h3','Elegí una conversación'),feed=get('div',null,'sitra-chat-feed'),status=get('p',null,'muted sitra-chat-status');
+  feed.setAttribute('role','log');status.setAttribute('role','status');
+  const olderButton=button('Cargar mensajes anteriores',()=>void loadOlder());olderButton.hidden=true;
+  const form=get('form',null,'sitra-chat-compose'),text=get('textarea'),file=get('input'),emojis=get('details',null,'sitra-chat-emoji'),emojiSet=get('select'),emojiRow=get('div',null,'sitra-chat-emoji-grid');
+  text.placeholder='Escribí un mensaje…';text.maxLength=4000;text.rows=2;text.setAttribute('aria-label','Mensaje');
+  file.type='file';file.accept=[...extensions].map(x=>'.'+x).join(',');file.setAttribute('aria-label','Adjuntar archivo de hasta 5 MiB');
+  emojiSet.setAttribute('aria-label','Categoría de emojis');
+  const changeEmoji=()=>emojiRow.replaceChildren(...emojiGroups[emojiSet.value].split(' ').map(v=>button(v,()=>{text.setRangeText(v,text.selectionStart,text.selectionEnd,'end');text.focus()},'sitra-chat-emoji-button')));
+  for(const key of Object.keys(emojiGroups)){const option=get('option',key);option.value=key;emojiSet.append(option)}
+  emojiSet.addEventListener('change',changeEmoji);changeEmoji();
+  emojis.append(get('summary','😀 Emojis'),emojiSet,emojiRow);
+  const send=get('button','Enviar','primary');send.type='submit';
+  const actions=get('div',null,'sitra-chat-actions');actions.append(emojis,file,send);
+  form.append(text,actions);form.hidden=true;
+  form.addEventListener('submit',ev=>{ev.preventDefault();void sendMessage()});
+  sidebar.append(button('Nuevo grupo',group,'primary'),get('h3','Conversaciones'),conversationList,get('h3','Personas'),peopleList);
+  body.append(roomTitle,olderButton,feed,status,form);grid.append(sidebar,body);dialog.append(header,grid);
+  ui={conversationList,peopleList,roomTitle,olderButton,feed,status,form,text,file,send};
+  const opened=dialog;dialog.addEventListener('close',()=>{if(dialog!==opened)return;const restore=previousFocus;clearScreen();if(restore?.isConnected)restore.focus()});
+  document.body.append(dialog);dialog.showModal();pulse=Date.now();void refreshSidebar();
+ }
+ async function refreshSidebar(){
+  if(directoryBusy||!ui)return;
+  const target=ui,version=epoch;directoryBusy=true;
+  try{
+   const [directory,conversations]=await Promise.all([rpc('directory',{},version),rpc('rooms',{},version)]);
+   if(!current(version)||ui!==target)return;
+   people=directory;rooms=conversations;
+   target.peopleList.replaceChildren(...(people.length?people.map(p=>{
+    const b=button((p.online?'🟢 ':'○ ')+(p.name||'Usuario'),()=>void create('direct',{peer:p.id},p.name||'Usuario'),'sitra-chat-person');
+    b.setAttribute('aria-label',(p.name||'Usuario')+(p.online?', en línea':', sin conexión'));return b;
+   }):[get('p','No hay otros usuarios activos.','muted')]));
+   target.conversationList.replaceChildren(...(rooms.length?rooms.map(r=>{
+    const b=button((r.is_group?'👥 ':'💬 ')+r.label,()=>choose(r.id,r.label),'sitra-chat-person');
+    if(r.id===room)b.setAttribute('aria-current','true');return b;
+   }):[get('p','Todavía no hay conversaciones.','muted')]));
+  }catch(err){if(ui===target&&current(version))say(err.message)}
+  finally{if(ui===target)directoryBusy=false}
+ }
+ async function create(action,payload,title){
+  const target=ui,version=epoch;
+  try{const data=await rpc(action,payload,version);if(ui===target&&current(version)){choose(data.id,title);void refreshSidebar();return true}}
+  catch(err){if(ui===target&&current(version))say(err.message)}
+  return false;
+ }
+ function group(){
+  if(!people.length){say('No hay usuarios activos disponibles para crear un grupo.');return}
+  if(extraDialog?.open)return;
+  const modal=get('dialog',null,'sitra-chat-group');extraDialog=modal;modal.setAttribute('aria-label','Nuevo grupo');
+  const form=get('form'),name=get('input'),available=get('div',null,'sitra-chat-members'),selection=[],hint=get('p','Elegí de 1 a 29 integrantes.','muted');
+  name.required=true;name.maxLength=100;name.placeholder='Nombre del grupo';name.setAttribute('aria-label','Nombre del grupo');
+  for(const p of people){const input=get('input'),label=get('label',null,'notice-option');input.type='checkbox';input.value=p.id;label.append(input,get('span',p.name||'Usuario'));available.append(label);selection.push(input)}
+  const submit=get('button','Crear grupo','primary');submit.type='submit';
+  form.append(get('h2','Nuevo grupo'),name,hint,available,button('Cancelar',()=>modal.close()),submit);
+  form.addEventListener('submit',async ev=>{
+   ev.preventDefault();const title=name.value.trim(),members=selection.filter(x=>x.checked).map(x=>x.value);
+   if(!title||members.length<1||members.length>29){hint.textContent='Ingresá un nombre y elegí de 1 a 29 integrantes.';return}
+   submit.disabled=true;
+   const ok=await create('group',{name:title,members},title);
+   if(ok&&modal.open)modal.close();else if(modal.open){submit.disabled=false;hint.textContent=ui?.status.textContent||'No se pudo crear el grupo.'}
+  });
+  modal.append(form);modal.addEventListener('close',()=>{modal.remove();if(extraDialog===modal)extraDialog=null});
+  document.body.append(modal);modal.showModal();
+ }
+ function choose(id,title){
+  if(!ui||id===room)return;
+  room=id;request++;messages=[];older=[];listBusy=false;poll=Date.now();clearUrls();
+  ui.roomTitle.textContent=title;ui.form.hidden=false;ui.olderButton.hidden=true;ui.text.value='';ui.file.value='';
+  ui.feed.replaceChildren();say('Cargando mensajes…');void refreshMessages(true);
+ }
+ function paintMessages(){
+  const parent=ui.feed;const top=parent.scrollHeight-parent.scrollTop-parent.clientHeight<65;
+  const rows=new Map();for(const x of [...older,...messages])rows.set(x.id,x);
+  parent.replaceChildren(...[...rows.values()].sort((a,b)=>a.id-b.id).map(m=>{
+   const article=get('article',null,'sitra-chat-msg'+(m.sender===me.id?' own':''));
+   const meta=get('header',(m.sender===me.id?'Vos':m.author)+' · '+new Date(m.sent_at).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short'}));
+   article.append(meta);if(m.body)article.append(get('p',m.body));
+   if(m.file_name){
+    article.append(button('⬇ '+m.file_name+' · '+Math.ceil(m.file_size/1024)+' KiB',()=>void attachment(m,false)));
+    if(['png','jpg','jpeg','gif','webp'].includes(m.file_ext)){
+     const preview=button('Ver imagen',()=>void attachment(m,true,article,preview));article.append(preview);
+    }
+   }
+   return article;
+  }));
+  if(top)parent.scrollTop=parent.scrollHeight;
+  ui.olderButton.hidden=(older.length===0?messages.length:older.length%50||50)<50;
+ }
+ async function refreshMessages(show=false){
+  if(listBusy||!room||!ui)return;
+  const id=room,target=ui,marker=request,version=epoch;listBusy=true;
+  try{
+   const data=await rpc('messages',{room:id},version);
+   if(ui!==target||marker!==request||!current(version))return;
+   if(show||JSON.stringify(data)!==JSON.stringify(messages)){
+    if(!show&&messages.length&&data.length){const earliest=data[0].id;older.push(...messages.filter(m=>m.id<earliest&&!older.some(o=>o.id===m.id)))}
+    messages=data;paintMessages();
+   }
+   if(show)say('');else if(target.status.textContent==='No se pudo actualizar el chat. Volveremos a intentar.')say('');
+  }catch(err){if(ui===target&&marker===request&&current(version))say(show?err.message:'No se pudo actualizar el chat. Volveremos a intentar.')}
+  finally{if(ui===target&&marker===request)listBusy=false}
+ }
+ async function loadOlder(){
+  if(!room||!ui)return;
+  const target=ui,marker=request,id=room,before=(older[0]||messages[0])?.id;
+  if(!before)return;target.olderButton.disabled=true;
+  try{
+   const data=await rpc('messages',{room:id,before});
+   if(ui!==target||marker!==request)return;
+   const scroll=target.feed.scrollHeight-target.feed.scrollTop;
+   older=[...data,...older];paintMessages();target.olderButton.hidden=data.length<50;target.feed.scrollTop=target.feed.scrollHeight-scroll;
+  }catch(err){if(ui===target&&marker===request)say(err.message)}
+  finally{if(ui===target)target.olderButton.disabled=false}
+ }
+ function base64(bytes){let result='';for(let i=0;i<bytes.length;i+=16384)result+=String.fromCharCode(...bytes.subarray(i,i+16384));return btoa(result)}
+ async function sendMessage(){
+  if(sending||!room||!ui)return;
+  const target=ui,marker=request,id=room,version=epoch,txt=target.text.value.trim(),file=target.file.files[0];
+  if(!txt&&!file){say('Escribí un mensaje o adjuntá un archivo.');return}
+  sending=true;target.send.disabled=true;say('Enviando…');
+  try{
+   const payload={room:id,text:txt,nonce:crypto.randomUUID()};
+   if(file){
+    if(!extensions.has(file.name.split('.').pop().toLowerCase()))throw Error('Formato no permitido. No se admiten ejecutables.');
+    if(!file.size||file.size>maxFile)throw Error('El adjunto debe pesar como máximo 5 MiB.');
+    payload.file_name=file.name;payload.file_data=base64(new Uint8Array(await file.arrayBuffer()));
+   }
+   if(ui!==target||marker!==request||!current(version))return;
+   await rpc('send',payload,version);
+   if(ui===target&&marker===request&&current(version)){target.text.value='';target.file.value='';say('Mensaje enviado.');await refreshMessages()}
+  }catch(err){if(ui===target&&marker===request&&current(version))say(err.message)}
+  finally{if(ui===target){sending=false;target.send.disabled=false}}
+ }
+ async function attachment(msg,preview,article,trigger){
+  const id=room,target=ui,version=epoch,marker=request;
+  try{
+   const data=await rpc('download',{room:id,id:msg.id},version);
+   if(ui!==target||marker!==request||!current(version))return;
+   const binary=atob(data.data),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
+   const types={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp'};
+   if(preview&&(!types[data.ext]||!article.isConnected||!trigger.isConnected))return;
+   const u=URL.createObjectURL(new Blob([bytes],{type:preview?types[data.ext]:'application/octet-stream'}));
+   if(preview){
+    urls.add(u);const img=get('img',null,'sitra-chat-preview');img.alt=data.name;img.src=u;trigger.replaceWith(img);
+    img.addEventListener('load',()=>{URL.revokeObjectURL(u);urls.delete(u)},{once:true});
+    img.addEventListener('error',()=>{URL.revokeObjectURL(u);urls.delete(u);img.replaceWith(get('span','No se pudo mostrar la imagen.'))},{once:true});
+   }else{
+    const link=get('a');link.href=u;link.download=data.name;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(u),30000);
+   }
+  }catch(err){if(ui===target&&marker===request&&current(version))say(err.message)}
+ }
+ window.setInterval?.(periodic,5000);
+ return {mount,clearSession,settingsHtml,bindSettings};
+})();

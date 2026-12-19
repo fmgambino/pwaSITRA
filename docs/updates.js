@@ -48,11 +48,48 @@ async function readUpdatePatch(input){
  catch(err){box.innerHTML='<div class="offline-banner">'+e(err.message)+'</div><p class="muted">Verificá la versión base del patch. Si incorpora módulos o migraciones que tu instalación aún no reconoce, actualizá primero con el paquete completo de SITRA. Un ZIP completo no es un patch.</p>';input.value=''}
 }
 function confirmUpdatePatch(){if(me?.role!=='SuperAdmin'||!patchPreview||updateBusy)return;let m=patchPreview.manifest;modal(cloudConfigured?'Confirmar publicación':'Registrar prueba','<p>Versión <b>'+e(m.version)+'</b> desde '+e(m.baseVersion)+'.</p><p>'+e(cloudConfigured?'La publicación reemplazará los archivos declarados del frontend y activará GitHub Actions. Verificá que el patch sea de una fuente de confianza.':'Se registrará una validación local, sin instalar ni publicar código.')+'</p>',publishUpdatePatch,cloudConfigured?'Publicar':'Registrar')}
+async function reloadPublishedSitra(){
+ try{
+  const sw=navigator.serviceWorker,registration=await sw?.getRegistration();
+  if(registration){
+   await registration.update();
+   const installing=registration.installing;
+   if(installing)await waitProcess(()=>['installed','activated','redundant'].includes(installing.state),12000);
+   const waiting=registration.waiting;
+   if(waiting){waiting.postMessage('SKIP_WAITING');await waitProcess(()=>waiting.state==='activated'||sw.controller===waiting,10000)}
+  }
+ }catch{/* Reload still works when a service worker is absent or unavailable. */}
+ location.reload();
+}
+async function watchSitraPublication(progress,job,version,client,actor){
+ if(!progress.isOpen||!job.id)return;
+ const end=Date.now()+120000;
+ while(progress.isOpen()&&Date.now()<end&&me?.id===actor&&me?.role==='SuperAdmin'&&sb===client){
+  if(navigator.onLine)try{
+   const {data,error}=await client.functions.invoke('updates',{body:{action:'list'}});
+   if(!progress.isOpen()||me?.id!==actor||sb!==client)return;
+   if(!error&&data?.ok){
+    const row=data.rows?.find(x=>x.id===job.id&&x.commit_sha===job.commit);
+    if(row?.status==='failed'){progress.finish('GitHub informó que la publicación falló. Revisá el detalle en el historial.','error');void loadUpdateHistory();return}
+    if(row?.status==='published'){
+     const live=await fetch('./release.json?sitraPublication='+encodeURIComponent(String(job.commit))+'&t='+Date.now(),{cache:'no-store'});
+     const current=live.ok&&(await live.json()).version;
+     if(progress.isOpen()&&me?.id===actor&&sb===client&&typeof current==='string'&&SitraPatch.cmp(current,version)>=0){
+      progress.finish('SITRA v'+current+' se publicó con éxito en GitHub Pages.','ok',reloadPublishedSitra);
+      void loadUpdateHistory();return;
+     }
+    }
+   }
+  }catch{/* Recheck transient errors while the dialog remains open. */}
+  await new Promise(resolve=>setTimeout(resolve,6000));
+ }
+ if(progress.isOpen()&&me?.id===actor&&sb===client)progress.finish('Todavía no finalizó. Se está esperando la publicación en GitHub. Podés consultarla desde el historial.','queued');
+}
 async function publishUpdatePatch(){
  if(!patchPreview||updateBusy||me?.role!=='SuperAdmin')return;let progress=processPopup('Publicando actualización');if(!progress)return;updateBusy=true;let p=patchPreview,m=p.manifest;progress.step(20,'Verificando versión y patch');
  try{
   if(!cloudConfigured){let rows=updateLocal();if(rows.some(x=>x.zip_sha===p.zipSha))throw Error('Este patch ya fue registrado');rows.unshift({id:uid(),version:m.version,base_version:m.baseVersion,description:m.description,modules:m.modules,actor_name:me.name,actor_email:me.email,created_at:now(),filename:p.filename,zip_sha:p.zipSha,status:'validated',result:'Prueba local. No se aplicaron archivos.'});localStorage.setItem(updateKey(),JSON.stringify(rows));log('Validar patch','Actualizaciones',m.version);progress.finish('Validación de demostración registrada. No se publicó ni instaló código.')}
-  else{if(!navigator.onLine||!sb)throw Error('Publicar requiere conexión a Supabase');progress.step(55,'Enviando patch al servidor de publicación');let {data,error}=await sb.functions.invoke('updates',{body:{action:'publish',...p}});if(error||!data?.ok)throw Error(await updateErrorMessage(data,error,'Publicación no confirmada'));progress.step(90,'Solicitud confirmada por el servidor');progress.finish('GitHub recibió la actualización. Consultá el historial para confirmar la publicación.','queued')}
+  else{if(!navigator.onLine||!sb)throw Error('Publicar requiere conexión a Supabase');progress.step(55,'Enviando patch al servidor de publicación');let {data,error}=await sb.functions.invoke('updates',{body:{action:'publish',...p}});if(error||!data?.ok)throw Error(await updateErrorMessage(data,error,'Publicación no confirmada'));progress.step(90,'Solicitud confirmada por el servidor');progress.finish('Todavía no finalizó. Se está esperando la publicación en GitHub.','queued');void watchSitraPublication(progress,data,m.version,sb,me.id)}
   patchPreview=null;if($('#patchFile'))$('#patchFile').value='';if($('#patchPreview'))$('#patchPreview').innerHTML='';
  }catch(err){progress.finish(err.message,'error')}finally{updateBusy=false;loadUpdateHistory()}
 }

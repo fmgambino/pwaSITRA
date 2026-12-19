@@ -20,6 +20,9 @@ self.addEventListener('message',event=>{if(event.data==='SKIP_WAITING')self.skip
 self.addEventListener('fetch',event=>{
  const req=event.request,u=new URL(req.url);
  if(req.method!=='GET'||req.headers.has('Authorization'))return;
+ // Publication confirmation must read the live manifest, not the old PWA bundle.
+ if(u.origin===ROOT.origin&&u.pathname===new URL('release.json',ROOT).pathname&&u.searchParams.has('sitraPublication'))return;
+
  // Never cache Supabase/API requests, credentials, external photos or arbitrary files.
  const local=u.origin===ROOT.origin&&u.pathname.startsWith(ROOT.pathname);
  const allowed=local&&(CORE.some(p=>abs(p)===u.origin+u.pathname)||VENDORS.some(p=>abs('vendor/'+p)===u.origin+u.pathname));
