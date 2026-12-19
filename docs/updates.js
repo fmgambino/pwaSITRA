@@ -21,10 +21,26 @@ async function updateErrorMessage(data,error,fallback){
  if(!detail)detail=typeof error?.message==='string'&&error.message!=='Edge Function returned a non-2xx status code'?error.message:fallback;
  return (Number.isInteger(status)?'HTTP '+status+': ':'')+detail.slice(0,360);
 }
+let historyRequest=0;
 async function loadUpdateHistory(){
- if(!$('#updateHistory')||me?.role!=='SuperAdmin')return;
+ const table=$('#updateHistory'),message=$('#updateMessage');
+ if(!table||!message||me?.role!=='SuperAdmin')return;
+ const request=++historyRequest,actor=me.id,client=sb;
+ const current=()=>request===historyRequest&&me?.role==='SuperAdmin'&&me.id===actor&&sb===client&&$('#updateHistory')===table&&$('#updateMessage')===message;
  if(!cloudConfigured){updateRows=updateLocal();updateView();return}
- try{if(!sb||!navigator.onLine)throw Error('Sin conexión');let {data,error}=await sb.functions.invoke('updates',{body:{action:'list'}});if(error||!data?.ok)throw Error(await updateErrorMessage(data,error,'No se pudo consultar el historial'));updateRows=data.rows;$('#updateMessage').textContent='Historial centralizado en Supabase.'}catch(err){$('#updateMessage').textContent='Historial central no disponible. Verificá migración, función y conexión. '+err.message;updateRows=[]}updateView()
+ try{
+  if(!client||!navigator.onLine)throw Error('Sin conexión');
+  const {data,error}=await client.functions.invoke('updates',{body:{action:'list'}});
+  if(error||!data?.ok)throw Error(await updateErrorMessage(data,error,'No se pudo consultar el historial'));
+  if(!current())return;
+  updateRows=Array.isArray(data.rows)?data.rows:[];
+  message.textContent='Historial centralizado en Supabase.';
+ }catch(err){
+  if(!current())return;
+  updateRows=[];
+  message.textContent='Historial central no disponible. '+err.message;
+ }
+ updateView();
 }
 async function readUpdatePatch(input){
  patchPreview=null;let box=$('#patchPreview');if(!box)return;box.innerHTML='';if(!input.files?.[0])return;
@@ -36,7 +52,7 @@ async function publishUpdatePatch(){
  if(!patchPreview||updateBusy||me?.role!=='SuperAdmin')return;let progress=processPopup('Publicando actualización');if(!progress)return;updateBusy=true;let p=patchPreview,m=p.manifest;progress.step(20,'Verificando versión y patch');
  try{
   if(!cloudConfigured){let rows=updateLocal();if(rows.some(x=>x.zip_sha===p.zipSha))throw Error('Este patch ya fue registrado');rows.unshift({id:uid(),version:m.version,base_version:m.baseVersion,description:m.description,modules:m.modules,actor_name:me.name,actor_email:me.email,created_at:now(),filename:p.filename,zip_sha:p.zipSha,status:'validated',result:'Prueba local. No se aplicaron archivos.'});localStorage.setItem(updateKey(),JSON.stringify(rows));log('Validar patch','Actualizaciones',m.version);progress.finish('Validación de demostración registrada. No se publicó ni instaló código.')}
-  else{if(!navigator.onLine||!sb)throw Error('Publicar requiere conexión a Supabase');progress.step(55,'Enviando patch al servidor de publicación');let {data,error}=await sb.functions.invoke('updates',{body:{action:'publish',...p}});if(error||!data?.ok)throw Error(await updateErrorMessage(data,error,'Publicación no confirmada'));progress.step(90,'Solicitud confirmada por el servidor');progress.finish('Publicación solicitada. Revisá el historial y GitHub Pages hasta confirmar el despliegue.','wait')}
+  else{if(!navigator.onLine||!sb)throw Error('Publicar requiere conexión a Supabase');progress.step(55,'Enviando patch al servidor de publicación');let {data,error}=await sb.functions.invoke('updates',{body:{action:'publish',...p}});if(error||!data?.ok)throw Error(await updateErrorMessage(data,error,'Publicación no confirmada'));progress.step(90,'Solicitud confirmada por el servidor');progress.finish('GitHub recibió la actualización. Consultá el historial para confirmar la publicación.','queued')}
   patchPreview=null;if($('#patchFile'))$('#patchFile').value='';if($('#patchPreview'))$('#patchPreview').innerHTML='';
  }catch(err){progress.finish(err.message,'error')}finally{updateBusy=false;loadUpdateHistory()}
 }
