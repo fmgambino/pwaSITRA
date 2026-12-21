@@ -5,6 +5,9 @@ const defs={title:'SITRA',subtitle:'Tesorería y Rendición de Cuentas',footer:'
 let db={items:{},queue:[],conflicts:[]},me=null,route='home',search='',page=1,size=10,filter='Todos',tab='Detalles',syncing=false,lastSync='',lan=false,settings={...defs},key='demo',installPrompt,accountPending=false;
 const cloudConfigured=!!(C.supabaseUrl&&C.supabaseKey);let sb=cloudConfigured&&window.supabase?window.supabase.createClient(C.supabaseUrl,C.supabaseKey):null; let cloudOffline=false,cloudConnected=false,offlineLease=null,syncAgain=false;
 const leaseKey='sitra-active-session:'+new URL('./',location.href).pathname;const trustKey=leaseKey+':trust';
+const pendingSessionKey=leaseKey+':pending:'+encodeURIComponent(C.supabaseUrl||'demo');
+const routeKey=()=>leaseKey+':route:'+encodeURIComponent(C.supabaseUrl||'demo')+':'+me.id;
+let sessionBooting=true,authEntryStarted=false,restoringRecovery=false;
 const modules=[['home','Dashboard'],['records','Registros'],['users','Usuarios'],['shield','Roles y permisos'],['user','Mi perfil'],['bell','Notificaciones'],['settings','Sistema'],['integrations','Integraciones'],['audit','Auditoría']], perms={SuperAdmin:modules.map(m=>m[0]),Referente:['home','records','users','user','bell'],Contable:['home','records','user','bell']};
 const list=k=>Object.values(db.items).filter(x=>x.kind===k&&!x.deleted).map(x=>({...x.data,id:k==='user_view'?x.data.id:x.id,rev:x.rev})),allowed=r=>me&&!accountPending&&(!cloudConfigured||cloudConnected||['home','records','user','bell'].includes(r))&&(me.role==='SuperAdmin'||(!['settings','shield','audit','integrations'].includes(r)&&(list('permission').find(x=>x.role===me.role)?.modules||perms[me.role]||[]).includes(r)));
 function toast(t,err=false){if(window.Swal)return Swal.fire({toast:true,position:'bottom-end',icon:err?'error':'success',title:t,timer:3000,showConfirmButton:false});$('#toast').textContent=t;$('#toast').style.display='block';setTimeout(()=>$('#toast').style.display='none',3000)}
@@ -42,23 +45,26 @@ async function sync(report){
       let p=db.queue.find(x=>x.op===a.op);
       if(p)db.queue=db.queue.filter(x=>x.op!==a.op);
       else{let later=db.queue.find(x=>x.id===a.row.id);if(later){later.base_rev=a.row.rev;later.rev=a.row.rev}}
-      server[a.row.id]=a.row;
+      if(!server[a.row.id]||Number(server[a.row.id].rev)<=Number(a.row.rev))server[a.row.id]=a.row;
+      setConflictRetryResult(a.op,'synced');
     }
     for(let c of result.conflicts||[]){
+      setConflictRetryResult(c.op,'failed',c.reason==='revision'?'La revisión volvió a cambiar; compará las versiones.':String(c.reason||'Supabase no aceptó el cambio.'));
       let p=db.queue.find(x=>x.op===c.op);if(!p)continue;
-      db.conflicts.push({...c,local:p});db.queue=db.queue.filter(x=>x.op!==c.op);
-      if(c.row&&c.row.id===p.id)server[p.id]=c.row;
+      if(!db.conflicts.some(x=>x.op===c.op))db.conflicts.push({...c,local:p});
+      db.queue=db.queue.filter(x=>x.op!==c.op);
+      if(c.row&&c.row.id===p.id&&(!server[p.id]||Number(server[p.id].rev)<=Number(c.row.rev)))server[p.id]=c.row;
     }
     for(let q of db.queue)server[q.id]=q;
     db.items=server;
     let changed=before!==JSON.stringify(db.items);
     lastSync=now();cloudOffline=false;cloudConnected=true;rememberLease();persist();step(90,"Guardando datos locales y verificando pendientes");
-    if(!allowed(route))route='home';
-    if((changed||roleChanged||wasOffline)&&!document.querySelector('dialog[open]')&&!$('#search')?.matches(':focus')&&['home','records','bell','audit','users'].includes(route))render();else status();if(typeof mountTools==='function'){settings={...defs,...(list('config')[0]||{})};mountTools()}
+    const lostRoute=!allowed(route);if(lostRoute){route='home';rememberRoute()}
+    if(lostRoute||((changed||roleChanged||wasOffline)&&!document.querySelector('dialog[open]')&&!$('#search')?.matches(':focus')&&['home','records','bell','audit','users'].includes(route)))render();else status();if(typeof mountTools==='function'){settings={...defs,...(list('config')[0]||{})};mountTools()}
     if(db.queue.length>0&&changes.length>0)syncAgain=true;
   }catch(err){
     cloudConnected=false;cloudOffline=true;
-    if(/SESSION_EXPIRED|ACCOUNT_DISABLED|No autorizado|JWT expired|invalid JWT/i.test(String(err.message))){clearLease();me=null;loginScreen();toast('La sesión requiere validación online. Los cambios pendientes se mantienen en el dispositivo.',true)}
+    if(/SESSION_EXPIRED|ACCOUNT_DISABLED|No autorizado|JWT expired|invalid JWT/i.test(String(err.message))){clearLease();me=null;accountPending=false;loginScreen();toast('La sesión requiere validación online. Los cambios pendientes se mantienen en el dispositivo.',true)}
     else {status();console.warn('SITRA sync:',err.message)}
   }finally{syncing=false;if(syncAgain&&me&&cloudConnected)setTimeout(sync,100)}
 }
@@ -69,26 +75,218 @@ function status(){
   const cf=$('#conflictCount');if(cf)cf.textContent=db.conflicts.length;
   const ban=$('#offlineBanner');if(ban){ban.hidden=!cloudConfigured||connected;ban.textContent=navigator.onLine?'No se confirmó la conexión a Supabase. Los cambios se guardan localmente; se sincronizarán al reconectar.':'Estás trabajando sin Internet. Los cambios quedan en este dispositivo hasta recuperar conexión.'}
 }
-function resolveConflicts(){if(!db.conflicts.length)return toast('No hay conflictos');let c=db.conflicts[0];modal('Conflicto de sincronización','<p>Revisá el cambio local y el servidor.</p><pre style="white-space:pre-wrap">'+e(JSON.stringify(c.local.data,null,2))+'</pre><pre style="white-space:pre-wrap">'+e(JSON.stringify(c.row?.data||c.reason,null,2))+'</pre>'+sel('Resolución','resolution',['Conservar servidor','Reintentar local'],'Conservar servidor'),()=>{db.conflicts.shift();if($('#resolution').value==='Reintentar local')save(c.local.kind,c.local.data,c.local.id,c.local.deleted);else if(c.row?.id===c.local.id)db.items[c.local.id]=c.row;else delete db.items[c.local.id];persist();render()},'Resolver')}
+/* Review conflicts explicitly. Keep every resolved local original in the account's backup. */
+let conflictBatchBusy=false;
+function conflictLocalLabel(c){
+  const data=c.local?.data||{};
+  return String(data.expediente||data.title||data.name||c.local?.kind||'Cambio local').slice(0,100);
+}
+function conflictDuplicate(c){return /duplicad|unique/i.test(String(c.reason||''))}
+function conflictView(c){
+  const local=c.local||{},current=db.items[local.id],row=current&&!current.op?current:null;
+  const revision=Number(row?.rev)||0,stored=Number(c.row?.rev)||0;
+  const version=row?revision+':'+Boolean(row.deleted):null;
+  const canRetry=c.reason==='revision'&&!local.deleted&&!!row&&!row.deleted&&c.row?.id===local.id&&revision>=stored&&stored>0;
+  return {op:c.op||local.op,version,canRetry,row,label:conflictLocalLabel(c),duplicate:conflictDuplicate(c)};
+}
+const conflictStates={kept:'Servidor conservado',queued:'Reintento pendiente de confirmar',synced:'Reintento confirmado en Supabase',failed:'No aplicado',skipped:'Dejado pendiente'};
+function conflictReportSummary(entries){
+  const count=s=>entries.filter(x=>x.state===s).length;
+  return count('kept')+' servidor · '+count('synced')+' confirmados · '+count('queued')+' en espera · '+count('failed')+' no aplicados · '+count('skipped')+' sin cambios';
+}
+function conflictReportHtml(report=db.conflictReport){
+  const entries=report?.entries||[];
+  if(!entries.length)return '';
+  return '<section><h3>Resultado del último lote</h3><p>'+e(conflictReportSummary(entries))+'</p><details open><summary>Ver resultado por ítem</summary><ul style="max-height:15rem;overflow:auto">'+entries.map(x=>'<li><strong>'+e(x.label)+':</strong> '+e(conflictStates[x.state]||'Sin confirmar')+(x.detail?' · '+e(x.detail):'')+'</li>').join('')+'</ul></details></section>';
+}
+function downloadConflictOriginals(){
+  if(!me)return;
+  download(JSON.stringify({version:C.version,at:now(),unresolved:db.conflicts,originals:db.conflictArchive||[]},null,2),'sitra-originales-conflictos-'+date()+'.json','application/json');
+}
+function conflictBulkChoice(choice){
+  for(const item of document.querySelectorAll('#modalBody select[data-conflict-choice]')){
+    const option=[...item.options].find(o=>o.value===choice);
+    if(option&&!option.disabled)item.value=choice;
+  }
+}
+function resolveConflicts(transientReport){
+  if(!me||conflictBatchBusy)return;
+  if(!db.conflicts.length&&!db.conflictArchive?.length&&!db.conflictReport?.entries?.length&&!transientReport?.entries?.length)return toast('No hay conflictos');
+  const actor=me.id,actorKey=key,views=db.conflicts.map(conflictView);
+  const rows=db.conflicts.map((c,i)=>{
+    const v=views[i],reason=v.duplicate?'Identificador duplicado':c.reason==='revision'?'La revisión del servidor cambió':(c.reason||'Conflicto de sincronización');
+    const localData=c.local?.deleted?{...c.local?.data,operación:'Eliminar'}:c.local?.data;
+    const serverData=v.row?.deleted?'El registro fue eliminado en el servidor.':(v.row?.data||c.row?.data||(v.duplicate?'Ya existe otro registro con ese identificador. No se sobrescribirá.':'No hay una versión visible en el servidor.'));
+    return '<fieldset style="margin:0 0 .8rem;padding:.65rem;border:1px solid var(--border);min-width:0"><legend>'+e(v.label)+'</legend><p class="muted">'+e(reason)+'</p><details><summary>Comparar local y servidor</summary><p><strong>Cambio local</strong></p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+e(JSON.stringify(localData,null,2))+'</pre><p><strong>Servidor</strong></p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+e(typeof serverData==='string'?serverData:JSON.stringify(serverData,null,2))+'</pre></details><label for="conflict-choice-'+i+'">Qué hacer con este ítem</label><select id="conflict-choice-'+i+'" data-conflict-choice><option value="skip">Dejar pendiente</option><option value="keep">Conservar servidor</option>'+(v.canRetry?'<option value="retry">Reintentar cambio local (revisión '+e(v.row.rev)+')</option>':'')+'</select>'+(!v.canRetry?'<small class="muted">No se puede reintentar automáticamente. Se conserva el original para descargar.</small>':'')+'</fieldset>';
+  }).join('');
+  const tools='<button class="secondary" type="button" onclick="downloadConflictOriginals()">Descargar originales (JSON)</button>';
+  const choices=rows?'<p>'+views.length+' conflictos. No hay ninguna resolución preseleccionada. Reintentar el cambio local puede reemplazar los datos del servidor que ves en la comparación.</p><div class="actions"><button class="secondary" type="button" onclick="conflictBulkChoice(\'keep\')">Elegir servidor para todos</button><button class="secondary" type="button" onclick="conflictBulkChoice(\'skip\')">Quitar selecciones</button></div><div style="max-height:46vh;overflow:auto">'+rows+'</div>':'<p>No quedan conflictos para revisar.</p>';
+  const d=$('#modal');if(d?.open)return;
+  if(d)d.returnValue='';
+  modal('Conflictos de sincronización',choices+tools+conflictReportHtml(transientReport||db.conflictReport),
+    views.length?()=>{const decisions=views.map((view,i)=>({view,choice:$('#conflict-choice-'+i)?.value||'skip'}));void applyConflictBatch(decisions,actor,actorKey)}:null,
+    views.length?'Aplicar decisiones':'Cerrar');
+}
+function setConflictRetryResult(op,state,detail=''){
+  for(const item of db.conflictArchive||[])if(item.retryOp===op){item.state=state;item.detail=detail}
+  for(const item of db.conflictReport?.entries||[])if(item.retryOp===op){item.state=state;item.detail=detail}
+}
+function commitConflictData(next){
+  const storageKey=leaseKey+':data:'+key,previous=localStorage.getItem(storageKey);
+  if(previous!==null&&previous!==JSON.stringify(db))throw Error('Los datos locales cambiaron en otra pestaña o no se guardaron. Sincronizá antes de resolver.');
+  localStorage.setItem(storageKey,JSON.stringify(next));
+  db=next;
+}
+async function applyConflictBatch(decisions,actor,actorKey,progressOverride){
+  if(conflictBatchBusy||!me||me.id!==actor||key!==actorKey)return;
+  if(!decisions.some(d=>['keep','retry'].includes(d.choice))){toast('No se eligió ningún cambio. Todos siguen pendientes.');return}
+  const p=progressOverride||(typeof processPopup==='function'?processPopup('Resolviendo conflictos'):null);
+  if(!p&&!progressOverride&&typeof processPopup==='function'){toast('Ya hay otro proceso abierto.',true);return}
+  conflictBatchBusy=true;
+  const report={at:now(),entries:[]};
+  const sameAccount=()=>me?.id===actor&&key===actorKey&&!accountPending;
+  const currentReport=()=>db.conflictReport?.at===report.at&&db.conflictReport.entries.length>=report.entries.length?db.conflictReport:report;
+  try{
+    for(let i=0;i<decisions.length;i++){
+      if(!sameAccount())break;
+      const {view,choice}=decisions[i];let item={op:view.op,label:view.label,state:'skipped',detail:''};
+      p?.step(Math.round(90*i/decisions.length),(i+1)+'/'+decisions.length+' · Revisando '+view.label);
+      if(p)await new Promise(resolve=>setTimeout(resolve,35));
+      if(!sameAccount())break;
+      try{
+        if(['keep','retry'].includes(choice)){
+          const c=db.conflicts.find(x=>(x.op||x.local?.op)===view.op);
+          if(!c?.local?.id)throw Error('El conflicto ya no está disponible.');
+          const id=c.local.id,latest=conflictView(c);
+          if(db.queue.some(q=>q.id===id))throw Error('Ya hay un cambio local más reciente en la cola.');
+          if(latest.version!==view.version)throw Error('El servidor cambió durante la revisión. Volvé a comparar.');
+          if(choice==='retry'){
+            if(!latest.canRetry||!view.canRetry)throw Error('No es seguro reintentar este cambio automáticamente.');
+            if(!cloudConfigured||!cloudConnected||!navigator.onLine)throw Error('El reintento requiere conexión a Supabase.');
+          }
+          const next={...db,items:{...db.items},queue:[...db.queue],conflicts:db.conflicts.filter(x=>x!==c),
+                      conflictArchive:[...(db.conflictArchive||[])]};
+          if(choice==='retry'){
+            const retry={...c.local,op:uid(),base_rev:latest.row.rev,rev:latest.row.rev,updated:now()};
+            next.queue.push(retry);next.items[id]=retry;
+            item={...item,state:'queued',retryOp:retry.op};
+          }else{
+            if(next.items[id]?.op===c.local.op)delete next.items[id];
+            item={...item,state:'kept'};
+          }
+          next.conflictArchive.push({...item,at:now(),reason:c.reason,local:c.local});
+          const prior=currentReport().entries;
+          next.conflictReport={...report,entries:[...prior,item]};
+          commitConflictData(next);report.entries=next.conflictReport.entries;
+        }else{
+          const prior=currentReport().entries;
+          const next={...db,conflictReport:{...report,entries:[...prior,item]}};
+          commitConflictData(next);report.entries=next.conflictReport.entries;
+        }
+      }catch(err){
+        item={op:view.op,label:view.label,state:'failed',detail:err?.name==='QuotaExceededError'?'No hay espacio local para conservar el original; el conflicto no cambió.':String(err?.message||'No se pudo guardar.')};
+        const prior=currentReport().entries;
+        const next={...db,conflictReport:{...report,entries:[...prior,item]}};
+        try{commitConflictData(next);report.entries=next.conflictReport.entries}
+        catch{report.entries=next.conflictReport.entries}
+      }
+      p?.step(Math.round(90*(i+1)/decisions.length),(i+1)+'/'+decisions.length+' · '+view.label+': '+conflictStates[item.state]+' · '+conflictReportSummary(report.entries));
+    }
+    if(sameAccount()&&report.entries.some(x=>x.state==='queued')){
+      p?.step(94,'Confirmando reintentos en Supabase. Los no confirmados quedan en cola.');
+      await sync();
+    }
+    if(!sameAccount()){p?.finish('La sesión cambió. No se aplicaron más decisiones.','wait');return report}
+    // A full device can still display the transient result without claiming a durable save.
+    const complete=currentReport();
+    const msg=conflictReportSummary(complete.entries);
+    if(p)p.finish(msg,complete.entries.every(x=>x.state==='failed')?'error':'ok',()=>{if(sameAccount())resolveConflicts(complete)});
+    else{toast(msg,complete.entries.some(x=>x.state==='failed'));status()}
+    status();return complete;
+  }finally{conflictBatchBusy=false}
+}
 function theme(){document.body.classList.toggle('dark',localStorage.getItem('sitra-theme')==='dark')}function toggleTheme(){localStorage.setItem('sitra-theme',document.body.classList.contains('dark')?'light':'dark');theme();render()}
 function loginScreen(){if(typeof SitraChat!=='undefined')SitraChat.clearSession();if(typeof mountTools==='function')mountTools();theme();$('#root').innerHTML='<section class="login"><div class="login-side"><img src="icon.svg" alt="SITRA"><h1>Gestión clara.<br>Rendiciones ordenadas.</h1><p>Tesorería y Rendición de Cuentas · espacio de trabajo colaborativo.</p><div class="notice">'+icon('info')+' Herramienta extraoficial · no pertenece al SIME.</div></div><div class="login-form"><div class="login-card"><h2>Ingresar a SITRA</h2><p>'+(cloudConfigured?'Acceso mediante Supabase.':'Demostración · utilizar únicamente datos ficticios.')+'</p>'+((typeof readDeviceCloudConfig==='function'&&readDeviceCloudConfig())?'<button class="link" onclick="resetDeviceConnection()">Restablecer conexión local</button>':'')+field('Correo electrónico','email',cloudConfigured?'':'demo@sitra.test','email')+field('Contraseña','pass',cloudConfigured?'':'Demo2026!','password')+'<div class="legal"><label><input id="accept" type="checkbox"> Acepto los </label><button class="link" onclick="showLegal(\'terms\')">Términos</button>, <button class="link" onclick="showLegal(\'privacy\')">Privacidad</button> y <button class="link" onclick="showLegal(\'cookies\')">Cookies</button>.</div><label class="trust-row"><input type="checkbox" id="trustedDevice"><span>Dispositivo de confianza: conservar la sesión hasta 8 horas para continuar sin conexión. No marcar en equipos compartidos.</span></label><button class="primary full" onclick="login()">Ingresar</button>'+(readLease()?'<button class="secondary full offline-continue" onclick="resumeOffline(true)">Continuar sesión sin conexión</button>':'')+'<button class="secondary full" onclick="google()">Continuar con Google</button><div class="actions" style="justify-content:space-between;margin-top:15px"><button class="link" onclick="signup()">Crear cuenta</button><button class="link" onclick="recover()">Recuperar contraseña</button></div><p>Argentina · v'+e(C.version)+'</p></div></div></section>'}
 function accepted(){if(!$('#accept')?.checked){toast('Aceptá las condiciones',true);return false}return true}
 async function login(){
  if(!accepted())return;let email=$('#email').value.trim(),password=$('#pass').value;
  const trusted=!!$('#trustedDevice')?.checked;
- if(!cloudConfigured){if(!C.demo||email!=='demo@sitra.test'||password!=='Demo2026!')return toast('Credenciales demo incorrectas',true);me={id:'demo-admin',name:'Usuario de demostración',email,role:'SuperAdmin'};key='demo';load();seed();log('Inicio de sesión','Acceso');rememberLease(trusted);if(typeof resetNoticeSession==='function')resetNoticeSession();render();window.SITRA_PWA?.offer();return}
+ if(!cloudConfigured){if(!C.demo||email!=='demo@sitra.test'||password!=='Demo2026!')return toast('Credenciales demo incorrectas',true);me={id:'demo-admin',name:'Usuario de demostración',email,role:'SuperAdmin'};key='demo';load();seed();log('Inicio de sesión','Acceso');rememberLease(trusted);route='home';rememberRoute();if(typeof resetNoticeSession==='function')resetNoticeSession();render();window.SITRA_PWA?.offer();return}
  if(!sb||!navigator.onLine)return toast('El primer inicio de sesión requiere Internet. Si ya tenías una sesión vigente, usá Continuar sin conexión.',true);
  try{let {data,error}=await sb.auth.signInWithPassword({email,password});if(error)return toast(error.message,true);await startCloud(data.session,{trusted,offer:true})}catch(err){toast('No se pudo conectar a Supabase',true)}
 }
-async function startCloud(session,{trusted=false,offer=true}={}){
- if(!session||!sb)return false;
+function transientAuthError(error){
+ const status=Number(error?.status);
+ if(status>=500||status===408||status===0)return true;
+ if(status>=400)return false;
+ return /NETWORK_TIMEOUT|failed to fetch|fetch failed|network|timeout|load failed/i.test(String(error?.message||''));
+}
+async function bootDeadline(request){
+ let timer;
+ try{return await Promise.race([request,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('NETWORK_TIMEOUT')),6500)})])}
+ finally{clearTimeout(timer)}
+}
+function rememberRoute(){
+ if(!me||accountPending)return;
+ try{sessionStorage.setItem(routeKey(),route)}catch{}
+}
+function restoreRoute(){
+ let saved;
+ try{saved=sessionStorage.getItem(routeKey())}catch{}
+ route=modules.some(([r])=>r===saved)&&allowed(saved)?saved:'home';
+ search='';page=1;filter='Todos';
+}
+async function startCloud(session,{trusted=false,offer=true,restore=false}={}){
+ if(!session?.user?.id||!sb)return false;
+ const actor=session.user.id;
+ let snapshot;
  try{
-   let {data,error}=await sb.from('sitra_profiles').select('*').eq('id',session.user.id).single();
-   if(error){toast('No se pudo validar la cuenta en Supabase',true);return false}
-   accountPending=!data?.active;
-   me={id:data.id,role:data.role,name:data.name||session.user.email,email:session.user.email};key=me.id;load();cloudOffline=false;cloudConnected=true;
-   rememberLease(trusted);if(offer&&typeof resetNoticeSession==='function')resetNoticeSession();if(!accountPending)log('Inicio de sesión','Acceso');render();if(accountPending)setTimeout(applyPendingGate);if(!accountPending)sync();if(offer&&!accountPending)window.SITRA_PWA?.offer();return true;
- }catch{toast('No se pudo validar la sesión',true);return false}
+   const {data,error}=await bootDeadline(sb.from('sitra_profiles').select('*').eq('id',actor).single());
+   if(error)throw error;
+   if(data?.id!==actor||!Object.hasOwn(perms,data.role))throw Error('INVALID_PROFILE');
+   if(restore&&data.active===true){
+     // Permission configuration can change while a page is closed; do not render cached roles online.
+     const result=await bootDeadline(sb.rpc('sitra_sync',{changes:[]}));
+     if(result.error)throw result.error;
+     if(!Array.isArray(result.data?.rows))throw Error('INVALID_SNAPSHOT');
+     snapshot=result.data.rows;
+   }
+   if(restore&&restoringRecovery)return true;
+   accountPending=data.active!==true;
+   me={id:data.id,role:data.role,name:data.name||session.user.email,email:session.user.email};
+   key=me.id;cloudOffline=false;cloudConnected=true;route='home';
+   if(accountPending){
+     clearLease();try{sessionStorage.setItem(pendingSessionKey,JSON.stringify({id:actor,expires:Date.now()+8*3600000}))}catch{}
+     db={items:{},queue:[],conflicts:[]};
+     render();return true;
+   }
+   load();
+   if(snapshot){
+     const permitted=Object.fromEntries(snapshot.map(r=>[r.id,r]));
+     db.items=permitted;
+     for(const q of db.queue){
+       const moduleForKind={record:'records',state:'records',notification:'bell',profile:'user',permission:'shield',config:'settings'};
+       if(!Object.hasOwn(moduleForKind,q.kind)||!allowed(moduleForKind[q.kind]))continue;
+       if(q.kind==='profile'&&(q.id!==me.id||q.data?.userId!==me.id))continue;
+       // Existing pending edits may not be displayed if fresh permissions hide their source.
+       if(q.base_rev>0&&!permitted[q.id])continue;
+       permitted[q.id]=q;
+     }
+     db.items=permitted;lastSync=now();persist();
+   }
+   try{sessionStorage.removeItem(pendingSessionKey)}catch{}
+   rememberLease(trusted);
+   if(restore)restoreRoute();else rememberRoute();
+   if(offer&&typeof resetNoticeSession==='function')resetNoticeSession();
+   if(offer)log('Inicio de sesión','Acceso');
+   render();
+   if(!snapshot||db.queue.length)sync();
+   if(offer)window.SITRA_PWA?.offer();
+   return true;
+ }catch(error){
+   if(restore)throw error;
+   toast('No se pudo validar la cuenta en Supabase',true);return false;
+ }
 }
 function cloudAuthReady(){if(!cloudConfigured){modal('Conexión pendiente','<p>Ingresá con la cuenta de demostración, abrí Integraciones → Supabase, completá la clave publicable y pulsá Guardar y aplicar. También podés publicar config.js para todos los equipos.</p>');return false}if(!navigator.onLine){toast('Esta operación requiere Internet.',true);return false}if(!sb){toast('No se cargó la biblioteca de Supabase. Volvé a cargar con Internet.',true);return false}return true}
 function authRedirect(){return typeof oauthReturnUrl==='function'?oauthReturnUrl():location.origin+location.pathname}
@@ -121,17 +319,18 @@ function passwordPrompt(title,session){modal(title,field('Nueva contraseña (mí
 function recover(){if(!cloudAuthReady())return;modal('Recuperar contraseña','<p>Ingresá el correo de tu cuenta.</p>'+field('Correo electrónico','recoverEmail',validAuthEmail($('#email')?.value)||'','email','required'),async()=>{let email=validAuthEmail($('#recoverEmail').value);if(!email)return toast('Ingresá un correo válido.',true);try{let {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:authRedirect()});if(error)throw error;modal('Solicitud enviada','<p>Si corresponde, recibirás las instrucciones por correo. Revisá también Spam.</p>')}catch(err){toast('No se pudo solicitar el recupero: '+err.message,true)}},'Enviar instrucciones')}
 
 async function logout(){
- if(!me)return;if(typeof resetNoticeSession==='function')resetNoticeSession();const pending=cloudConfigured&&db.queue.length;if(pending)toast('Los cambios pendientes quedan guardados; se enviarán al volver a iniciar sesión.');
+ if(!me)return;try{sessionStorage.removeItem(routeKey())}catch{}if(typeof resetNoticeSession==='function')resetNoticeSession();const pending=cloudConfigured&&db.queue.length;if(pending)toast('Los cambios pendientes quedan guardados; se enviarán al volver a iniciar sesión.');
  log('Cerrar sesión','Acceso');await sync();clearLease();window.SITRA_PWA?.nextLogin();if(sb){try{await sb.auth.signOut({scope:'local'})}catch{}}
  me=null;accountPending=false;document.body.classList.remove('account-pending');document.querySelector('#pendingGate')?.remove();cloudConnected=false;cloudOffline=false;route='home';loginScreen()
 }
-function go(r){if(!allowed(r))return toast('Sin permiso',true);route=r;search='';page=1;filter='Todos';log('Consultar',r);render()}
+function go(r){if(!allowed(r))return toast('Sin permiso',true);route=r;search='';page=1;filter='Todos';rememberRoute();log('Consultar',r);render()}
 function avatar(){let p=list('profile').find(x=>x.userId===me.id);return p?.photo?'<img class="avatar" src="'+e(p.photo)+'" alt="Foto">':'<span class="avatar">'+e(me.name.slice(0,2).toUpperCase())+'</span>'}
 const notifications=()=>list('notification').filter(n=>n.to==='Todos'||n.to===me.email||n.from===me.email||me.role==='SuperAdmin'),unread=()=>notifications().filter(n=>!(n.readBy||[]).includes(me.email)).length;
-function render(){if(!me)return loginScreen();if(typeof SitraChat!=='undefined')SitraChat.mount();settings={...defs,...(list('config')[0]||{})};theme();document.title=settings.title+' · '+settings.subtitle;document.querySelector('link[rel=icon]').href=settings.favicon;let nav=modules.filter(m=>allowed(m[0])).map(m=>'<button class="nav '+(route===m[0]?'active':'')+'" title="'+e(m[1])+'" aria-label="'+e(m[1])+'" onclick="go(\''+m[0]+'\')">'+icon(m[0])+'<span>'+m[1]+'</span></button>').join(''),preview=notifications().slice(-4).reverse().map(n=>'<div><strong>'+e(n.title)+'</strong> · '+((n.readBy||[]).includes(me.email)?'Leída':'Nueva')+'<br><small>'+e(n.message)+'</small></div>').join('')||'Sin notificaciones';$('#root').innerHTML='<header class="top"><div class="brand"><button id="brandMenu" class="brand-trigger" type="button" aria-label="SITRA, expandir o contraer menú lateral" aria-expanded="false" aria-controls="sitraSidebar" onclick="brandAction()"><img src="'+e(settings.logo)+'" alt="SITRA"></button><div><strong>'+e(settings.title)+'</strong><small>'+e(settings.subtitle)+'</small></div></div><span class="spacer"></span><span class="badge">'+e(me.role)+'</span><div class="tools"><span class="fullscreen">'+ib('expand','fullscreen()','Pantalla completa')+'</span>'+ib(document.body.classList.contains('dark')?'sun':'moon','toggleTheme()','Tema')+'<div class="bellwrap"><button class="iconbtn" onclick="go(\'bell\')">'+icon('bell')+'<span class="count">'+unread()+'</span></button><div class="preview"><strong>Notificaciones</strong>'+preview+'</div></div><button class="iconbtn" onclick="go(\'user\')">'+avatar()+'</button>'+ib('logout','logout()','Salir')+'</div></header><div class="shell"><aside id="sitraSidebar" aria-label="Menú lateral">'+nav+'<div class="aside-bottom"><div id="syncStatus" class="status"></div><button class="nav" title="Sincronizar" aria-label="Sincronizar" onclick="manualSync()">'+icon('refresh')+'<span>Sincronizar</span></button><button class="nav" title="Conflictos de sincronización" aria-label="Conflictos de sincronización" onclick="resolveConflicts()">'+icon('info')+'<span>Conflictos: <b id="conflictCount">'+db.conflicts.length+'</b></span></button><div class="aside-version">Versión '+e(C.version)+' · Tucumán</div></div>'+(typeof sidebarToggleMarkup==='function'?sidebarToggleMarkup():'')+'</aside><main><div id="offlineBanner" class="offline-banner" hidden></div>'+(typeof extraNoticeMarkup==='function'?extraNoticeMarkup():'<div class="notice">Extraoficial · No sustituye sistemas oficiales.</div>')+'<div id="content"></div><footer class="footer">'+e(settings.footer)+'</footer></main></div>'+(typeof mobileNavigation==='function'?mobileNavigation():'');if(typeof applyDesktopSidebar==='function')applyDesktopSidebar();status();({home:dashboard,records,users,shield:roles,user:profile,bell:notices,settings:system,integrations:typeof integrations==='function'?integrations:dashboard,audit}[route]||dashboard)();if(typeof mountTools==='function')mountTools()}
+function render(){if(!me)return loginScreen();if(accountPending)return applyPendingGate();if(typeof SitraChat!=='undefined')SitraChat.mount();settings={...defs,...(list('config')[0]||{})};theme();document.title=settings.title+' · '+settings.subtitle;document.querySelector('link[rel=icon]').href=settings.favicon;let nav=modules.filter(m=>allowed(m[0])).map(m=>'<button class="nav '+(route===m[0]?'active':'')+'" title="'+e(m[1])+'" aria-label="'+e(m[1])+'" onclick="go(\''+m[0]+'\')">'+icon(m[0])+'<span>'+m[1]+'</span></button>').join(''),preview=notifications().slice(-4).reverse().map(n=>'<div><strong>'+e(n.title)+'</strong> · '+((n.readBy||[]).includes(me.email)?'Leída':'Nueva')+'<br><small>'+e(n.message)+'</small></div>').join('')||'Sin notificaciones';$('#root').innerHTML='<header class="top"><div class="brand"><button id="brandMenu" class="brand-trigger" type="button" aria-label="SITRA, expandir o contraer menú lateral" aria-expanded="false" aria-controls="sitraSidebar" onclick="brandAction()"><img src="'+e(settings.logo)+'" alt="SITRA"></button><div><strong>'+e(settings.title)+'</strong><small>'+e(settings.subtitle)+'</small></div></div><span class="spacer"></span><span class="badge">'+e(me.role)+'</span><div class="tools"><span class="fullscreen">'+ib('expand','fullscreen()','Pantalla completa')+'</span>'+ib(document.body.classList.contains('dark')?'sun':'moon','toggleTheme()','Tema')+'<div class="bellwrap"><button class="iconbtn" onclick="go(\'bell\')">'+icon('bell')+'<span class="count">'+unread()+'</span></button><div class="preview"><strong>Notificaciones</strong>'+preview+'</div></div><button class="iconbtn" onclick="go(\'user\')">'+avatar()+'</button>'+ib('logout','logout()','Salir')+'</div></header><div class="shell"><aside id="sitraSidebar" aria-label="Menú lateral">'+nav+'<div class="aside-bottom"><div id="syncStatus" class="status"></div><button class="nav" title="Sincronizar" aria-label="Sincronizar" onclick="manualSync()">'+icon('refresh')+'<span>Sincronizar</span></button><button class="nav" title="Conflictos de sincronización" aria-label="Conflictos de sincronización" onclick="resolveConflicts()">'+icon('info')+'<span>Conflictos: <b id="conflictCount">'+db.conflicts.length+'</b></span></button><div class="aside-version">Versión '+e(C.version)+' · Tucumán</div></div>'+(typeof sidebarToggleMarkup==='function'?sidebarToggleMarkup():'')+'</aside><main><div id="offlineBanner" class="offline-banner" hidden></div>'+(typeof extraNoticeMarkup==='function'?extraNoticeMarkup():'<div class="notice">Extraoficial · No sustituye sistemas oficiales.</div>')+'<div id="content"></div><footer class="footer">'+e(settings.footer)+'</footer></main></div>'+(typeof mobileNavigation==='function'?mobileNavigation():'');if(typeof applyDesktopSidebar==='function')applyDesktopSidebar();status();({home:dashboard,records,users,shield:roles,user:profile,bell:notices,settings:system,integrations:typeof integrations==='function'?integrations:dashboard,audit}[route]||dashboard)();if(typeof mountTools==='function')mountTools()}
 function fullscreen(){if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen?.()}
 function applyPendingGate(){
  if(!accountPending||!me)return;
+ $('#root').innerHTML='';if(typeof SitraChat!=='undefined')SitraChat.clearSession();if(typeof mountTools==='function')mountTools();
  document.body.classList.add('account-pending');
  let gate=document.querySelector('#pendingGate');if(gate)return;
  gate=document.createElement('section');gate.id='pendingGate';gate.className='pending-gate';gate.setAttribute('role','alertdialog');gate.setAttribute('aria-modal','true');
@@ -231,36 +430,95 @@ function importFile(){let i=document.createElement('input');i.type='file';i.acce
 async function checkUpdate(){return manualPwaUpdate()}
 function installApp(){window.SITRA_PWA?.manual()}function resetInstall(){window.SITRA_PWA?.resetPreference();toast('La invitación volverá a mostrarse en el próximo inicio de sesión')}
 
-function readLease(){try{let v=JSON.parse(sessionStorage.getItem(leaseKey)||localStorage.getItem(leaseKey)||'null');return v&&v.expires>Date.now()&&v.profile?.id&&v.cloud===cloudConfigured?v:null}catch{return null}}
+function readLease({legacy=false}={}){
+ try{
+   const v=JSON.parse(sessionStorage.getItem(leaseKey)||localStorage.getItem(leaseKey)||'null');
+   if(!v||!Number.isFinite(v.expires)||v.expires<=Date.now()||v.expires>Date.now()+8*3600000||!v.profile?.id||v.cloud!==cloudConfigured||!Object.hasOwn(perms,v.profile.role))return null;
+   if(v.verified!==true){if(!legacy||!cloudConfigured)return null}
+   else if(v.project!==(C.supabaseUrl||''))return null;
+   return v;
+ }catch{return null}
+}
 function rememberLease(trusted){
- if(!me)return;
+ if(!me||accountPending||(cloudConfigured&&!cloudConnected))return;
  if(trusted===undefined)trusted=offlineLease?.trusted||false;
- offlineLease={profile:{...me},cloud:cloudConfigured,trusted,expires:Date.now()+Math.min(8,Number(C.offlineHours)||8)*3600000};
+ offlineLease={profile:{...me},cloud:cloudConfigured,project:C.supabaseUrl||'',verified:true,trusted,expires:Date.now()+Math.max(1,Math.min(8,Number(C.offlineHours)||8))*3600000};
  try{sessionStorage.setItem(leaseKey,JSON.stringify(offlineLease));if(trusted)localStorage.setItem(leaseKey,JSON.stringify(offlineLease));else localStorage.removeItem(leaseKey)}catch{}
 }
-function clearLease(){offlineLease=null;try{sessionStorage.removeItem(leaseKey);localStorage.removeItem(leaseKey)}catch{}}
+function clearLease(){offlineLease=null;try{sessionStorage.removeItem(leaseKey);sessionStorage.removeItem(pendingSessionKey);localStorage.removeItem(leaseKey)}catch{}}
+function readPendingSession(){try{const p=JSON.parse(sessionStorage.getItem(pendingSessionKey)||'null');return p?.id&&p.expires>Date.now()&&p.expires<=Date.now()+8*3600000?p:null}catch{return null}}
 function resumeOffline(manual=false){
- const l=readLease();if(!l)return false;
- // Offline resumption is not a new authentication; only restore the already verified bounded session.
+ const l=readLease();if(!l||accountPending)return false;
+ // Offline resumption is not a new authentication; only restore an already verified bounded session.
  if(cloudConfigured&&cloudConnected&&navigator.onLine)return false;
- offlineLease=l;me=l.profile;key=cloudConfigured?me.id:'demo';load();cloudOffline=cloudConfigured;cloudConnected=false;route='home';render();
+ offlineLease=l;me=l.profile;key=cloudConfigured?me.id:'demo';load();cloudOffline=cloudConfigured;cloudConnected=false;restoreRoute();render();
  if(manual){toast('Sesión local recuperada');window.SITRA_PWA?.offer()}if(navigator.onLine)sync();return true
 }
-async function restoreSession(){
- if(me||sessionStorage.getItem('accepted')==='yes')return;
- const lease=readLease();if(!lease)return;
- if(!cloudConfigured||!navigator.onLine||!sb){resumeOffline();return}
- try{let {data,error}=await sb.auth.getSession();if(error){resumeOffline();return}if(!data?.session||data.session.user.id!==lease.profile.id){clearLease();loginScreen();return}if(!await startCloud(data.session,{trusted:lease.trusted,offer:false}))resumeOffline()}catch{resumeOffline()}
+function showSessionBoot(){
+ const status=$('#boot-status');
+ if(status)status.textContent='Validando tu sesión…';
 }
-
-window.addEventListener('online',()=>{status();sync()});window.addEventListener('offline',()=>{cloudConnected=false;cloudOffline=true;if(me){if(!allowed(route))route='home';render()}else status()});window.addEventListener('focus',()=>{if(me)sync()});setInterval(()=>{if(me&&cloudConfigured&&offlineLease&&offlineLease.expires<Date.now()&&!cloudConnected){clearLease();me=null;loginScreen();toast('Sesión offline vencida. Conectate a Internet para validarla.',true)}else sync()},8000);
-theme();loginScreen();
-if(sb)sb.auth.onAuthStateChange((event,session)=>{
- if(event==='PASSWORD_RECOVERY')setTimeout(()=>passwordPrompt('Recuperar contraseña',session),50);
- else if((event==='SIGNED_IN'||event==='INITIAL_SESSION')&&session&&sessionStorage.getItem('accepted')==='yes'&&!me){sessionStorage.removeItem('accepted');let trust=sessionStorage.getItem(trustKey)==='yes';setTimeout(()=>startCloud(session,{trusted:trust,offer:true}),50)}
-});
-setTimeout(restoreSession,0);
-
-
-
-
+async function restoreSession(){
+ if(me||authEntryStarted||restoringRecovery)return;
+ const lease=readLease({legacy:true}),pending=readPendingSession();
+ const expected=lease?.profile.id||pending?.id;
+ if(!expected){clearLease();loginScreen();return}
+ showSessionBoot();
+ if(!cloudConfigured||!navigator.onLine||!sb){if(!resumeOffline())loginScreen();return}
+ try{
+   const {data,error}=await bootDeadline(sb.auth.getSession());
+   if(authEntryStarted||restoringRecovery)return;
+   if(error)throw error;
+   if(!data?.session||data.session.user.id!==expected){clearLease();loginScreen();return}
+   if(!await startCloud(data.session,{trusted:lease?.trusted||false,offer:false,restore:true})){clearLease();loginScreen()}
+ }catch(error){
+   if((!navigator.onLine||transientAuthError(error))&&resumeOffline())return;
+   clearLease();loginScreen();
+ }
+}
+async function initializeSession(){
+ theme();
+ // INITIAL_SESSION from Supabase only represents OAuth when the user started that flow.
+ let oauthFlow=false,oauthTrusted=false;
+ try{oauthFlow=sessionStorage.getItem('accepted')==='yes';oauthTrusted=sessionStorage.getItem(trustKey)==='yes'}catch{}
+ const authHash=new URLSearchParams((location.hash||'').slice(1));
+ const recoveryHint=authHash.get('type')==='recovery';
+ let callbackResolve;
+ const authCallback=oauthFlow||recoveryHint?new Promise(resolve=>{callbackResolve=resolve}):null;
+ if(sb)sb.auth.onAuthStateChange((event,session)=>{
+   if(event==='PASSWORD_RECOVERY'&&session&&!restoringRecovery){
+     restoringRecovery=true;
+     try{sessionStorage.removeItem('accepted');sessionStorage.removeItem(trustKey)}catch{}
+     callbackResolve?.({recovery:true});
+     setTimeout(()=>{
+       const ui=$('#root');if(ui)ui.innerHTML='';
+       passwordPrompt('Recuperar contraseña',session);
+       const dialog=$('#modal'),closed=dialog.onclose;
+       dialog.onclose=()=>{closed?.();if(dialog.returnValue!=='ok'){restoringRecovery=false;clearLease();loginScreen()}};
+     },0);
+   } else if(authCallback&&oauthFlow&&(event==='SIGNED_IN'||event==='INITIAL_SESSION')&&session){
+     callbackResolve?.({session});
+   }
+ });
+ try{
+   if(authCallback&&sb){
+     showSessionBoot();
+     let result;
+     // Wait for OAuth SDK to finish URL processing; never treat an old lease as fresh OAuth.
+     try{result=await bootDeadline(authCallback)}catch{}
+     try{sessionStorage.removeItem('accepted');sessionStorage.removeItem(trustKey)}catch{}
+     if(restoringRecovery||result?.recovery)return;
+     if(result?.session){
+       authEntryStarted=true;
+       if(!await startCloud(result.session,{trusted:oauthTrusted,offer:true}))loginScreen();
+       return;
+     }
+   }
+   await restoreSession();
+ }finally{sessionBooting=false}
+}
+window.addEventListener('online',()=>{if(!sessionBooting){status();sync()}});
+window.addEventListener('offline',()=>{cloudConnected=false;cloudOffline=true;if(me){if(!allowed(route))route='home';render()}else if(!sessionBooting)status()});
+window.addEventListener('focus',()=>{if(me&&!sessionBooting)sync()});
+setInterval(()=>{if(sessionBooting)return;if(me&&cloudConfigured&&offlineLease&&offlineLease.expires<Date.now()&&!cloudConnected){clearLease();me=null;accountPending=false;loginScreen();toast('Sesión offline vencida. Conectate a Internet para validarla.',true)}else sync()},8000);
+initializeSession().catch(()=>{sessionBooting=false;if(!me&&!restoringRecovery)loginScreen()});
