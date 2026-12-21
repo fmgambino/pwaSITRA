@@ -1,0 +1,25 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path'),{stripTypeScriptTypes}=require('node:module');
+const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
+(async()=>{
+ let request,last,otp='012345',passwordSession,submitted=[];
+ const code=read('docs/app.js').split('function signup(){')[1].split('function passwordPrompt(')[0];
+ const context={accepted:()=>true,cloudAuthReady:()=>true,validAuthEmail:v=>v,toast:()=>{},field:(...v)=>v.join(' '),modal:(title,html,fn)=>{last={title,html,fn}},$:(id)=>({value:id==='#signupEmail'?'test@example.com':otp}),sb:{auth:{signInWithOtp:async p=>{request=p;return {}},verifyOtp:async p=>{submitted.push(p);return {data:{session:'fake-session'}}}}},passwordPrompt:(title,session)=>{passwordSession=session}};
+ vm.runInNewContext('function signup(){'+code+'; signup();',context);
+ await last.fn();
+ assert.equal(request.email,'test@example.com');assert.equal(request.options.shouldCreateUser,true);
+ assert.match(last.html,/inputmode="numeric"/);assert.match(last.html,/one-time-code/);
+ otp='A1234F';await last.fn();assert.equal(submitted.length,0);
+ otp='012345';await last.fn();assert.equal(submitted[0].token,'012345');assert.equal(submitted[0].type,'email');assert.equal(passwordSession,'fake-session');
+ let handler,payload,rpcCount=0,env={EMAILJS_SERVICE_ID:'dummy',EMAILJS_TEMPLATE_ID:'dummy',EMAILJS_PUBLIC_KEY:'dummy',EMAILJS_PRIVATE_KEY:'dummy',SEND_EMAIL_HOOK_SECRET:'v1,whsec_fixtures',SITRA_PUBLIC_URL:'https://example.com/sitra/',SUPABASE_URL:'https://example.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'dummy'};
+ const source=read('supabase/functions/send-auth-email/index.ts').replace(/^import .*$/mg,'');
+ const mocks={Deno:{env:{get:k=>env[k]},serve:h=>handler=h},Response,URL,URLSearchParams,Intl,Date,Webhook:class{constructor(secret){assert.equal(secret,'fixtures')}verify(body,headers){if(headers['webhook-signature']!=='valid-fixture')throw new Error('bad signature');return JSON.parse(body)}},createClient:()=>({rpc:async name=>{assert.equal(name,'sitra_reserve_auth_email');rpcCount++;return {data:true}}}),fetch:async(url,args)=>{assert.equal(url,'https://api.emailjs.com/api/v1.0/email/send');payload=JSON.parse(args.body);return {ok:true}}};
+ vm.runInNewContext(stripTypeScriptTypes(source),mocks);
+ const req=(email_data,valid=true)=>new Request('https://example.com',{method:'POST',headers:{'webhook-signature':valid?'valid-fixture':'invalid','webhook-id':'fixture'},body:JSON.stringify({user:{email:'test@example.com',user_metadata:{full_name:'Prueba Uno'}},email_data})});
+ assert.equal((await handler(req({email_action_type:'signup',token:'012345'},false))).status,401);assert.equal(rpcCount,0);
+ assert.equal((await handler(req({email_action_type:'signup',token:'A12345'}))).status,500);assert.equal(rpcCount,0);
+ assert.equal((await handler(req({email_action_type:'signup',token:'012345'}))).status,200);
+ assert.equal(payload.template_params.to_email,'test@example.com');assert.match(payload.template_params.message,/012345/);assert.equal(payload.template_params.to_name,'Prueba Uno');assert.equal(payload.template_params.action_url,'https://example.com/sitra/');
+ assert.equal((await handler(req({email_action_type:'recovery',token_hash:'dummy-hash'}))).status,200);assert.match(payload.template_params.action_url,/type=recovery/);
+ assert.equal((await handler(req({email_action_type:'invite',token_hash:'dummy-hash'}))).status,200);assert.match(payload.template_params.action_url,/type=invite/);
+ console.log('Alta, OTP nativo, firma del hook y plantilla EmailJS: OK');
+})().catch(e=>{console.error(e);process.exitCode=1});

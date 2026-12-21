@@ -1,0 +1,39 @@
+name: Procesar avisos por correo de SITRA
+on:
+  schedule:
+    - cron: '3,13,23,33,43,53 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sitra-email-worker
+  cancel-in-progress: false
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Procesar siguiente lote sin duplicados
+        env:
+          SITRA_NOTIFY_WORKER_SECRET: ${{ secrets.SITRA_NOTIFY_WORKER_SECRET }}
+          SUPABASE_PROJECT_ID: ${{ vars.SUPABASE_PROJECT_ID }}
+          SITRA_NOTIFY_EMAIL_ENABLED: ${{ vars.SITRA_NOTIFY_EMAIL_ENABLED }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$SITRA_NOTIFY_EMAIL_ENABLED" != true ]]; then
+            echo 'Despacho no activado; no se envió correo.'
+            exit 0
+          fi
+          if ! node -e 'let [a,b,c]=require("./docs/release.json").version.split(".").map(Number); process.exit(a>0||b>4||(b===4&&c>=9)?0:1)'; then
+            echo 'El servidor está preparado; todavía no se publicó la 0.4.9.'
+            exit 0
+          fi
+          [[ "$SUPABASE_PROJECT_ID" =~ ^[a-z0-9]{20}$ ]]
+          [[ "${#SITRA_NOTIFY_WORKER_SECRET}" -ge 32 ]]
+          # No mostrar cabeceras ni secretos en trazas. No repetir POST inciertos.
+          response="$(curl --silent --show-error --fail --max-time 90 \
+            --request POST --header "x-worker-secret: $SITRA_NOTIFY_WORKER_SECRET" \
+            "https://${SUPABASE_PROJECT_ID}.supabase.co/functions/v1/notify")"
+          node -e 'const x=JSON.parse(process.argv[1]); if(!Number.isInteger(x.sent)||!Number.isInteger(x.failed))process.exit(1); console.log("Enviados:",x.sent,"· no enviados:",x.failed);' "$response"

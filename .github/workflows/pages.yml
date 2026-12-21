@@ -11,8 +11,38 @@ concurrency:
   group: pages
   cancel-in-progress: false
 jobs:
-  database:
+  plan:
     if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verificar preparación de esta versión
+        id: plan
+        env:
+          SITRA_DB_MIGRATIONS_ENABLED: ${{ vars.SITRA_DB_MIGRATIONS_ENABLED }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./docs/release.json').version")"
+          if [[ "$VERSION" == '0.4.8' ]] && [[ -f supabase/migrations/20261221000001_sitra_chat_receipts.sql ]]; then
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+            echo 'Servidor de 0.4.9 preparado. No se modificó Supabase ni Pages. Publicá el ZIP desde SITRA.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$VERSION" == '0.4.9' ]]; then
+            [[ "$SITRA_DB_MIGRATIONS_ENABLED" == 'true' ]]
+            for f in supabase/migrations/20261219000002_sitra_chat.sql supabase/migrations/20261221000001_sitra_chat_receipts.sql supabase/migrations/20261221000002_sitra_system_notifications.sql supabase/functions/notify/index.ts supabase/functions/send-auth-email/index.ts; do
+              test -s "$f"
+            done
+          fi
+          echo 'publish=true' >> "$GITHUB_OUTPUT"
+  database:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -23,6 +53,8 @@ jobs:
         run: echo "Migraciones deshabilitadas; ver GUIA_044.md"
       - uses: actions/checkout@v4
         if: vars.SITRA_DB_MIGRATIONS_ENABLED == 'true'
+        with:
+          fetch-depth: 0
       - uses: supabase/setup-cli@v1
         if: vars.SITRA_DB_MIGRATIONS_ENABLED == 'true'
         with:
@@ -43,6 +75,23 @@ jobs:
           supabase db push --dry-run --yes --remote
           supabase db push --yes --remote
           echo "Migraciones verificadas y aplicadas." >> "$GITHUB_STEP_SUMMARY"
+      - name: Desplegar funciones de correo cuando cambian
+        if: vars.SITRA_DB_MIGRATIONS_ENABLED == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./docs/release.json').version")"
+          for function in notify send-auth-email; do
+            if [[ "$VERSION" == '0.4.9' ]] || [[ "$EVENT_NAME" == workflow_dispatch ]] ||
+               ! git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null ||
+               ! git diff --quiet "$PUSH_BEFORE" HEAD -- "supabase/functions/$function/" supabase/config.toml; then
+              supabase functions deploy "$function" --use-api
+            fi
+          done
   publish:
     needs: database
     if: github.ref_name == github.event.repository.default_branch
@@ -73,7 +122,7 @@ jobs:
           curl -fsSL --retry 3 'https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js' -o docs/vendor/jspdf.umd.min.js
           curl -fsSL --retry 3 'https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.3/dist/jspdf.plugin.autotable.min.js' -o docs/vendor/jspdf.plugin.autotable.min.js
           for f in docs/vendor/*.js; do test -s "$f"; done
-          node -e "const fs=require('fs'),p='docs/release.json',r=JSON.parse(fs.readFileSync(p,'utf8'));r.vendorLocal=true;fs.writeFileSync(p,JSON.stringify(r,null,2))"
+          node -e "const fs=require('fs'),p='docs/release.json',r=JSON.parse(fs.readFileSync(p,'utf8'));r.vendorLocal=true;if(!r.releasedAt)r.releasedAt=new Date().toISOString();fs.writeFileSync(p,JSON.stringify(r,null,2))"
           # New commit = new atomic service-worker cache, including config.js.
           sed -i "s/^const VERSION=.*/const VERSION='${GITHUB_SHA}';/" docs/sw.js
       - name: Validar aplicación estática
@@ -88,6 +137,7 @@ jobs:
           node --check docs/calculin.js
           node tests/boot-042.cjs
           node tests/integration-auth.cjs
+          node tests/auth49.cjs
           node tests/oauth-keyboard.cjs
           node tests/enhancements.cjs
           node tests/smoke.cjs
