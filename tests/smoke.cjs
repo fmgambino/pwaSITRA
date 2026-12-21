@@ -8,7 +8,7 @@ const elements=new Map();
 function el(id){if(!elements.has(id))elements.set(id,{id,open:false,hidden:false,innerHTML:'',textContent:'',value:'',checked:false,style:{},href:'',handlers:{},classList:{toggle(){},contains(){return false}},addEventListener(k,v){this.handlers[k]=v},matches(){return false},showModal(){this.open=true},close(){this.open=false},focus(){}});return elements.get(id)}
 const listeners={};const localStorage=storage();const sessionStorage=storage();const nav={onLine:true,userAgent:'Chrome',platform:'Win32'};const location={href:'https://demo.github.io/sitra/',protocol:'https:',hostname:'demo.github.io',pathname:'/sitra/',origin:'https://demo.github.io'};
 const document={querySelector:id=>id==='dialog[open]'?null:el(id),querySelectorAll:()=>[],body:el('body'),title:''};
-const base={window:{addEventListener:(k,v)=>listeners[k]=v},document,localStorage,sessionStorage,navigator:nav,location,URL,matchMedia:()=>({matches:false}),setTimeout:f=>{f();return 1},setInterval(){},console,Intl,Date,crypto:require('node:crypto').webcrypto};
+const base={window:{addEventListener:(k,v)=>listeners[k]=v},document,localStorage,sessionStorage,navigator:nav,location,URL,URLSearchParams,matchMedia:()=>({matches:false}),setTimeout:f=>{f();return 1},setInterval(){},console,Intl,Date,crypto:require('node:crypto').webcrypto};
 const pwa=vm.createContext(base);vm.runInContext(read('pwa.js'),pwa);listeners.DOMContentLoaded();
 const h=base.window.SITRA_PWA;h.offer();assert(el('#install-dialog').open);
 el('#install-later').handlers.click();assert(!el('#install-dialog').open);assert.equal(h.preference(),'later');
