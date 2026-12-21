@@ -29,7 +29,7 @@ async function copyIntegration(id){try{await navigator.clipboard.writeText($('#'
 async function copyEmailSetup(){let m='EMAILJS_SERVICE_ID='+$('#intMailService').value.trim()+'\nEMAILJS_TEMPLATE_ID='+$('#intMailTemplate').value.trim()+'\nEMAILJS_PUBLIC_KEY=<configurar en Secrets>\nEMAILJS_PRIVATE_KEY=<configurar en Secrets>';try{await navigator.clipboard.writeText(m);toast('Parámetros copiados')}catch{toast('No se pudo acceder al portapapeles',true)}}
 async function verifyIntegrations(){let node=$('#integrationResults');if(!sb||!cloudConnected){node.textContent='La comprobación central necesita Supabase activo.';return}node.textContent='Consultando…';try{let {data,error}=await sb.functions.invoke('integration-status',{body:{action:'status'}});if(error||!data?.ok)throw Error(data?.error||error?.message||'Función no disponible');node.innerHTML='<ul>'+Object.entries(data.services).map(([k,v])=>'<li>'+e(k)+': '+(v?'Configuración presente':'Pendiente')+'</li>').join('')+'</ul>'}catch(err){node.textContent=err.message}}
 
-function emailJsGuide(){modal('Configurar EmailJS en Supabase','<ol class="setup-steps"><li>En EmailJS creá o revisá el servicio de Gmail y una plantilla general.</li><li>La plantilla debe aceptar: <code>to_email</code>, <code>to_name</code>, <code>subject</code>, <code>message</code> y <code>action_url</code>.</li><li>En Supabase abrí <b>Project Settings → Edge Functions → Secrets</b>.</li><li>Creá <code>EMAILJS_SERVICE_ID</code>, <code>EMAILJS_TEMPLATE_ID</code>, <code>EMAILJS_PUBLIC_KEY</code> y <code>EMAILJS_PRIVATE_KEY</code>.</li><li>Guardá. GitHub Actions desplegará las funciones en la próxima actualización.</li><li>Volvé aquí y pulsá <b>Verificar servicios</b>.</li></ol><p class="security-note">No pegues la clave privada en esta pantalla, GitHub ni archivos del ZIP.</p>')}
+function emailJsGuide(){modal('Configurar EmailJS en Supabase','<ol class="setup-steps"><li>En EmailJS creá o revisá el servicio de Gmail y una plantilla general.</li><li>La plantilla debe aceptar: <code>to_email</code>, <code>to_name</code>, <code>subject</code>, <code>message</code> y <code>action_url</code>.</li><li>En Supabase abrí <b>Project Settings → Edge Functions → Secrets</b>.</li><li>Creá <code>EMAILJS_SERVICE_ID</code>, <code>EMAILJS_TEMPLATE_ID</code>, <code>EMAILJS_PUBLIC_KEY</code> y <code>EMAILJS_PRIVATE_KEY</code>.</li><li>Para los códigos de alta, configurá <b>Authentication → Auth Hooks → Send Email</b> con la función <code>send-auth-email</code>. Guardá su secreto completo como <code>SEND_EMAIL_HOOK_SECRET</code> y la URL de SITRA como <code>SITRA_PUBLIC_URL</code>.</li><li>El cuerpo de la plantilla debe incluir <code>{{message}}</code>. De vuelta en SITRA, pulsá <b>Verificar servicios</b> y probá el envío con una cuenta de prueba.</li></ol><p class="security-note">No pegues la clave privada en esta pantalla, GitHub ni archivos del ZIP.</p>')}
 function geminiGuide(){modal('Configurar Gemini para Calculín','<ol class="setup-steps"><li>En Google AI Studio generá tu API Key.</li><li>En Supabase abrí <b>Project Settings → Edge Functions → Secrets</b>.</li><li>Creá <code>GEMINI_API_KEY</code> con tu clave.</li><li>Creá <code>GEMINI_MODEL</code> con el modelo elegido en esta pantalla.</li><li>En Sistema → Calculín habilitá la IA externa.</li><li>Ejecutá <b>Verificar servicios</b>. La clave nunca se descarga al dispositivo.</li></ol>')}
 function saveGeminiModel(){let value=$('#geminiModel')?.value.trim();if(!/^gemini-[a-z0-9.-]+$/i.test(value||''))return toast('Nombre de modelo no válido',true);localStorage.setItem('sitra-gemini-model',value);toast('Modelo guardado como referencia. Cargalo también en GEMINI_MODEL.')}
 
@@ -129,32 +129,145 @@ const SitraChat=(()=>{
  const emojiGroups={'Caras':'😀 😃 😄 😁 😆 😅 😂 🤣 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😋 😜 🤪 🤔 🤨 😐 😑 😏 😒 🙄 😬 😮 😴 😌 😔 😢 😭 😤 😡 🤯 😳 🥺 😱 😎 🤓 🫡 🤗 🫠 🤫 🧐 😕 😅','Gestos':'👋 👍 👎 👌 ✌️ 🤞 🤟 🤘 🤝 🙌 👏 🙏 💪 🤙 👉 👈 👆 👇 👀 🫶 ✋ 🤚 🙋','Corazones':'❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 💖 💕 💓 💞 💗 💘 💝','Trabajo':'✅ ❌ ⚠️ ❗ ❓ 💡 📌 📎 📁 📄 📋 📅 ⏰ 📊 📈 💻 🔍 🔔 📝 📥 📤 🔒 ☑️','Festejos':'🎉 🎊 🎈 🎁 🥳 ✨ ⭐ 🌟 🔥 💯 🏆 🥇 🎯 🚀 🌈 ☀️ ☕ 🧉','Banderas':'🇦🇷 🇺🇾 🇨🇱 🇧🇷 🇵🇪 🇵🇾 🇧🇴 🇨🇴 🇲🇽 🇪🇸'};
  const extensions=new Set('png jpg jpeg gif webp pdf doc docx xls xlsx csv txt ppt pptx odt ods zip rar'.split(' '));
  const maxFile=5*1024*1024;
+ let unread=0,inboxBusy=false,inboxAt=0,alertBox,alertTimer,alertData,audio=null,sound=true,visualTimer,receiptAvailable=true,pendingRoom,recent=null;
+ const alerted=new Set(),readAck=new Set();
  let owner,enabled=false,checking=false,stateError='',fab,dialog,ui,room=null,people=[],rooms=[],messages=[],older=[],directoryBusy=false,listBusy=false,sending=false,adminBusy=false,pulse=0,poll=0,beat=0,epoch=0,request=0,extraDialog,previousFocus;
  const urls=new Set();
  const get=(tag,text,cls)=>{const x=document.createElement(tag);if(text!=null)x.textContent=text;if(cls)x.className=cls;return x};
  function button(label,action,cls='secondary'){const x=get('button',label,cls);x.type='button';x.addEventListener('click',action);return x}
+ function icon(){
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 48 48');svg.setAttribute('aria-hidden','true');
+  for(const [d,cls] of [['M19 21a6 6 0 1 0 0-12 6 6 0 0 0 0 12m0 3c-7 0-11 4-11 9v4h22v-4c0-5-4-9-11-9z','one'],['M32 20a5 5 0 1 0 0-10 5 5 0 0 0 0 10m2 3c6 1 9 5 9 9v3h-9v-2c0-3-1-6-4-9z','two']]){
+   const path=document.createElementNS(ns,'path');path.setAttribute('d',d);path.setAttribute('class',cls);svg.append(path);
+  }return svg;
+ }
+ function soundSetting(){try{return localStorage.getItem('sitra.chat.sound.'+owner)!=='off'}catch{return true}}
+ function unlockSound(){
+  if(!active()||!enabled||!sound)return;
+  try{const ctor=window.AudioContext||window.webkitAudioContext;if(!ctor)return;if(!audio)audio=new ctor();if(audio.state==='suspended')void audio.resume().catch(()=>{})}catch{}
+ }
+ function ring(){
+  const ac=audio;if(!sound||!ac||ac.state!=='running')return;
+  try{for(const [n,hz] of [607,809,1019].entries()){
+    const start=ac.currentTime+n*.095,o=ac.createOscillator(),v=ac.createGain();o.type='sine';o.frequency.value=hz;
+    v.gain.setValueAtTime(.001,start);v.gain.exponentialRampToValueAtTime(.085,start+.015);v.gain.exponentialRampToValueAtTime(.001,start+.16);
+    o.connect(v);v.connect(ac.destination);o.start(start);o.stop(start+.17);
+  }}catch{}
+ }
+ function paintBadge(){
+  if(!fab)return;
+  const v=fab.querySelector('.sitra-chat-badge');if(!v)return;
+  v.hidden=unread<1;v.textContent=unread>99?'99+':String(unread);
+  fab.setAttribute('aria-label',unread?'Abrir chat interno, '+unread+' mensajes sin leer':'Abrir chat interno');
+ }
+ function dismissAlert(){clearTimeout(alertTimer);alertBox?.remove();alertBox=null;alertData=null}
+ function openAlert(item){
+  dismissAlert();
+  if(dialog?.open)choose(item.room,item.room_label||item.author||'Chat interno');
+  else{pendingRoom=item;open()}
+ }
+ function messageAlert(items){
+  const item=items.at(-1);if(!item)return;
+  dismissAlert();alertData=item;
+  alertBox=get('div',null,'sitra-chat-alert');alertBox.setAttribute('role','region');alertBox.setAttribute('aria-label','Aviso de mensaje nuevo');
+  const msg=get('span',null,'sitra-chat-alert-label');msg.setAttribute('role','status');
+  msg.append(get('b',item.author||'Otro usuario'),get('span',(items.length>1?items.length+' mensajes nuevos':'Te envió un mensaje')+(item.is_group?' · '+(item.room_label||'Grupo'):'')));
+  const openMessage=button('',()=>openAlert(item),'sitra-chat-alert-open');openMessage.append(msg);
+  alertBox.append(openMessage,button('×',dismissAlert,'sitra-chat-alert-close'));
+  alertBox.lastChild.setAttribute('aria-label','Cerrar aviso');
+  (dialog?.open?dialog:document.body).append(alertBox);
+  alertTimer=setTimeout(dismissAlert,9000);
+  if(fab){fab.classList.remove('chat-arrival');void fab.offsetWidth;fab.classList.add('chat-arrival');clearTimeout(visualTimer);visualTimer=setTimeout(()=>fab?.classList.remove('chat-arrival'),1450)}
+  ring();
+ }
+ function visibleRoom(id){return !!(room===id&&ui?.feed&&dialog?.open&&!extraDialog?.open&&!document.hidden&&(!document.hasFocus||document.hasFocus()))}
+ function hasBottom(node){return node.scrollHeight-node.scrollTop-node.clientHeight<65}
+ async function inbox(){
+  if(!enabled||inboxBusy||!receiptAvailable)return;
+  const version=epoch;inboxBusy=true;inboxAt=Date.now();
+  try{
+   const showRecent=!!document.getElementById('sitra-chat-private-notices');
+   const data=await rpc('inbox',showRecent?{include_recent:true}:{},version);
+   if(!current(version)||!data||!Array.isArray(data.items))return;
+   unread=Number(data.unread_total)||0;paintBadge();
+   if(showRecent){recent=Array.isArray(data.recent)?data.recent:[];paintNotices()}
+   const incoming=data.items.filter(i=>!alerted.has(i.id)&&!(visibleRoom(i.room)&&hasBottom(ui.feed)));
+   for(const item of data.items)alerted.add(item.id);
+   while(alerted.size>500)alerted.delete(alerted.values().next().value);
+   if(incoming.length)messageAlert(incoming);
+   if(data.items.length){
+    const ids=data.items.map(i=>i.id);
+    await rpc('ack',{kind:'delivered',ids},version);
+    if(current(version)&&ui){if(data.items.some(i=>i.room===room))void refreshMessages();void refreshSidebar()}
+   }
+  }catch(err){if(current(version)&&err.chatLegacy){receiptAvailable=false;paintNotices()}}
+  finally{if(current(version))inboxBusy=false}
+ }
+ async function readVisible(){
+  if(!receiptAvailable||!visibleRoom(room))return;
+  const feed=ui.feed,bounds=feed.getBoundingClientRect(),version=epoch;
+  const ids=[...feed.querySelectorAll('[data-chat-incoming]')].filter(node=>{
+   if(readAck.has(node.dataset.chatIncoming))return false;
+   const rect=node.getBoundingClientRect();return rect.height>0&&rect.top<bounds.bottom&&rect.bottom>bounds.top;
+  }).slice(-50).map(node=>node.dataset.chatIncoming);
+  if(!ids.length)return;
+  for(const id of ids)readAck.add(id);
+  while(readAck.size>1000)readAck.delete(readAck.values().next().value);
+  try{await rpc('ack',{kind:'read',ids},version);if(current(version))void inbox()}
+  catch(err){if(current(version)){for(const id of ids)readAck.delete(id);if(err.chatLegacy)receiptAvailable=false}}
+ }
+ function paintNotices(){
+  const host=document.getElementById('sitra-chat-private-notices');if(!host)return;
+  host.hidden=!enabled||!active()||!receiptAvailable;
+  if(host.hidden){host.replaceChildren();host.removeAttribute('data-revision');return}
+  const key=JSON.stringify(recent);if(host.dataset.revision===key)return;host.dataset.revision=key;
+  host.replaceChildren(get('h3','Avisos privados del chat'));
+  if(!recent?.length){host.append(get('p',recent?'No tenés avisos del chat.':'Consultando avisos…','muted'));return}
+  const list=get('ul',null,'sitra-chat-notice-list');
+  for(const n of recent){
+   const line=get('li'),link=button(null,()=>openAlert(n),'sitra-chat-person');
+   link.append(get('span',n.author||'Otro usuario'),get('small',(n.is_group?(n.room_label||'Grupo')+' · ':'')+new Date(n.sent_at).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short'}),'muted'));
+   if(!n.read)link.append(get('span','Sin leer','sitra-chat-room-unread'));
+   line.append(link);list.append(line);
+  }
+  host.append(list);
+ }
+ function mountNotices(){paintNotices();void inbox()}
+ function receiptMark(r){
+  const total=Number(r?.recipients)||0,delivered=Number(r?.delivered)||0,read=Number(r?.read)||0;
+  const state=total&&read>=total?'read':total&&delivered>=total?'delivered':'sent';
+  const label=state==='read'?'Leído'+(total>1?' por todos':''):state==='delivered'?'Entregado'+(total>1?' a todos':''):'En el servidor';
+  const el=get('span',state==='sent'?'✓':'✓✓','sitra-chat-receipt '+state);
+  el.title=total>1?label+' · Entregados: '+delivered+'/'+total+' · Leídos: '+read+'/'+total:label;
+  el.setAttribute('aria-label',el.title);el.setAttribute('role','img');return el;
+ }
+ function presence(online){
+  const p=get('span',online?'En línea':'Sin conexión','sitra-chat-presence '+(online?'online':'offline'));return p;
+ }
  function active(){return !!(me?.id&&cloudConfigured&&sb&&cloudConnected&&!accountPending)}
  function current(token){return token===epoch&&active()&&me.id===owner}
  async function rpc(action,payload={},token=epoch){
   const client=sb;if(!current(token))throw Error('El chat requiere una sesión activa y conexión a Supabase.');
   const {data,error}=await client.rpc('sitra_chat',{p_action:action,p_payload:payload});
   if(!current(token)||client!==sb)throw Error('La sesión de chat cambió.');
-  if(error)throw Error(error.code==='PGRST202'?'No está instalada la migración del chat.':(error.message||'No se pudo conectar al chat.'));
+  if(error){const err=Error(error.code==='PGRST202'?'No está instalada la migración del chat.':(error.message||'No se pudo conectar al chat.'));err.chatLegacy=error.code==='PGRST202'||/acci[oó]n.*(inv[aá]lida|no admitida|desconocida)|unknown action/i.test(error.message||'');throw err}
   return data;
  }
  function say(message=''){if(ui)ui.status.textContent=message}
  function clearUrls(){for(const u of urls)URL.revokeObjectURL(u);urls.clear()}
  function clearScreen(){
   const groupWindow=extraDialog,chatWindow=dialog;extraDialog=null;dialog=null;groupWindow?.close();groupWindow?.remove();chatWindow?.close();chatWindow?.remove();
+  if(alertBox&&chatWindow?.contains(alertBox))dismissAlert();
   ui=null;room=null;people=[];rooms=[];messages=[];older=[];sending=false;request++;directoryBusy=false;listBusy=false;clearUrls();
  }
  function clearSession(){
   epoch++;owner=null;enabled=false;checking=false;stateError='';pulse=0;poll=0;beat=0;
-  clearScreen();fab?.remove();fab=null;
+  clearScreen();fab?.remove();fab=null;dismissAlert();clearTimeout(visualTimer);unread=0;inboxBusy=false;inboxAt=0;receiptAvailable=true;pendingRoom=null;recent=null;alerted.clear();readAck.clear();if(audio){void audio.close().catch(()=>{});audio=null}
  }
  function paintState(){
-  if(!active()||!enabled){fab?.remove();fab=null;if(dialog)clearScreen()}
-  else if(!fab){fab=button('💬',open,'sitra-chat-fab');fab.setAttribute('aria-label','Abrir chat interno');fab.title='Chat interno';document.body.append(fab)}
+  if(!active()||!enabled){fab?.remove();fab=null;dismissAlert();if(dialog)clearScreen()}
+  else if(!fab){fab=button(null,open,'sitra-chat-fab');fab.append(icon(),get('span','0','sitra-chat-badge'));fab.title='Chat interno';document.body.append(fab);paintBadge()}
+  paintNotices();
   const ctrl=document.getElementById('sitra-chat-setting'),status=document.getElementById('sitra-chat-setting-result');
   if(ctrl){ctrl.checked=enabled;ctrl.disabled=!active()||checking||adminBusy||!!stateError}
   if(status)status.textContent=active()?(stateError||(checking?'Consultando…':enabled?'Habilitado para usuarios activos.':'Deshabilitado.')):'Disponible al conectar con Supabase.';
@@ -162,23 +275,24 @@ const SitraChat=(()=>{
  async function state(force=false){
   if(!active()||checking||adminBusy||(!force&&Date.now()-beat<30000))return;
   const version=epoch;checking=true;beat=Date.now();paintState();
-  try{const data=await rpc('heartbeat',{},version);if(current(version)){enabled=data?.enabled===true;stateError=''}}
+  try{const data=await rpc('heartbeat',{},version);if(current(version)){enabled=data?.enabled===true;stateError='';if(enabled&&!inboxAt)void inbox()}}
   catch(err){if(current(version)){enabled=false;stateError=err.message}}
   finally{if(current(version)){checking=false;paintState()}}
  }
  function mount(){
   if(!active()){if(owner||dialog||fab)clearSession();paintState();return}
-  if(owner!==me.id){clearSession();owner=me.id}
+  if(owner!==me.id){clearSession();owner=me.id;sound=soundSetting()}
   paintState();
   if(!document.hidden)void state();
  }
  function periodic(){
   if(!active()){if(owner)mount();return}
-  if(document.hidden)return;
   mount();
+  if(Date.now()-inboxAt>(document.hidden?12000:4000))void inbox();
+  if(document.hidden)return;
   if(!dialog?.open||!enabled)return;
   if(Date.now()-pulse>14000){pulse=Date.now();void refreshSidebar()}
-  if(room&&Date.now()-poll>4500){poll=Date.now();void refreshMessages()}
+  if(room&&Date.now()-poll>4500){poll=Date.now();void refreshMessages();void readVisible()}
  }
  function settingsHtml(){return '<section class="sitra-chat-config"><h3>Chat interno</h3><label><input id="sitra-chat-setting" type="checkbox"> Habilitar chat para usuarios activos</label><p id="sitra-chat-setting-result" role="status" class="muted"></p><small>Al apagarlo se bloquea el acceso sin borrar mensajes y archivos.</small></section>'}
  function bindSettings(){
@@ -194,13 +308,18 @@ const SitraChat=(()=>{
  }
  function open(){
   if(!active()||!enabled||dialog?.open)return;
-  previousFocus=document.activeElement;
+  unlockSound();previousFocus=document.activeElement;
   dialog=get('dialog',null,'sitra-chat');
   dialog.setAttribute('aria-label','Chat interno');
-  const header=get('header',null,'sitra-chat-head');header.append(get('h2','Chat interno'),button('Cerrar',()=>dialog?.close()));
-  const grid=get('div',null,'sitra-chat-grid'),sidebar=get('aside',null,'sitra-chat-sidebar'),body=get('section',null,'sitra-chat-thread');
+  const header=get('header',null,'sitra-chat-head'), controls=get('div',null,'sitra-chat-controls');
+  const soundButton=button('',()=>{sound=!sound;try{localStorage.setItem('sitra.chat.sound.'+owner,sound?'on':'off')}catch{}unlockSound();syncSound()});
+  const syncSound=()=>{soundButton.textContent=sound?'Sonido activo':'Sonido silenciado';soundButton.setAttribute('aria-pressed',String(sound))};syncSound();
+  controls.append(soundButton,button('Cerrar',()=>dialog?.close()));header.append(get('h2','Chat interno'),controls);
+  const grid=get('div',null,'sitra-chat-grid'),sidebar=get('div',null,'sitra-chat-sidebar'),body=get('section',null,'sitra-chat-thread');
   const conversationList=get('div'),peopleList=get('div'),roomTitle=get('h3','Elegí una conversación'),feed=get('div',null,'sitra-chat-feed'),status=get('p',null,'muted sitra-chat-status');
-  feed.setAttribute('role','log');status.setAttribute('role','status');
+  sidebar.setAttribute('role','region');sidebar.setAttribute('aria-label','Conversaciones y personas');
+  feed.setAttribute('aria-label','Mensajes de la conversación');status.setAttribute('role','status');
+  feed.addEventListener('scroll',()=>void readVisible(),{passive:true});
   const olderButton=button('Cargar mensajes anteriores',()=>void loadOlder());olderButton.hidden=true;
   const form=get('form',null,'sitra-chat-compose'),text=get('textarea'),file=get('input'),emojis=get('details',null,'sitra-chat-emoji'),emojiSet=get('select'),emojiRow=get('div',null,'sitra-chat-emoji-grid');
   text.placeholder='Escribí un mensaje…';text.maxLength=4000;text.rows=2;text.setAttribute('aria-label','Mensaje');
@@ -219,6 +338,9 @@ const SitraChat=(()=>{
   ui={conversationList,peopleList,roomTitle,olderButton,feed,status,form,text,file,send};
   const opened=dialog;dialog.addEventListener('close',()=>{if(dialog!==opened)return;const restore=previousFocus;clearScreen();if(restore?.isConnected)restore.focus()});
   document.body.append(dialog);dialog.showModal();pulse=Date.now();void refreshSidebar();
+  if(pendingRoom){const target=pendingRoom;pendingRoom=null;choose(target.room,target.room_label||target.author||'Chat interno')}
+  if(alertData)dismissAlert();
+  void inbox();
  }
  async function refreshSidebar(){
   if(directoryBusy||!ui)return;
@@ -226,13 +348,16 @@ const SitraChat=(()=>{
   try{
    const [directory,conversations]=await Promise.all([rpc('directory',{},version),rpc('rooms',{},version)]);
    if(!current(version)||ui!==target)return;
-   people=directory;rooms=conversations;
+   people=directory.slice().sort((a,b)=>Number(b.online)-Number(a.online)||(a.name||'').localeCompare(b.name||'','es'));rooms=conversations;
    target.peopleList.replaceChildren(...(people.length?people.map(p=>{
-    const b=button((p.online?'🟢 ':'○ ')+(p.name||'Usuario'),()=>void create('direct',{peer:p.id},p.name||'Usuario'),'sitra-chat-person');
-    b.setAttribute('aria-label',(p.name||'Usuario')+(p.online?', en línea':', sin conexión'));return b;
+    const b=button(null,()=>void create('direct',{peer:p.id},p.name||'Usuario'),'sitra-chat-person');
+    b.append(get('span',p.name||'Usuario'),presence(p.online));return b;
    }):[get('p','No hay otros usuarios activos.','muted')]));
    target.conversationList.replaceChildren(...(rooms.length?rooms.map(r=>{
-    const b=button((r.is_group?'👥 ':'💬 ')+r.label,()=>choose(r.id,r.label),'sitra-chat-person');
+    const b=button(null,()=>choose(r.id,r.label),'sitra-chat-person');
+    b.append(get('span',(r.is_group?'Grupo · ':'')+r.label));
+    if(!r.is_group&&typeof r.peer_online==='boolean')b.append(presence(r.peer_online));
+    if(Number(r.unread)>0)b.append(get('span',r.unread+' sin leer','sitra-chat-room-unread'));
     if(r.id===room)b.setAttribute('aria-current','true');return b;
    }):[get('p','Todavía no hay conversaciones.','muted')]));
   }catch(err){if(ui===target&&current(version))say(err.message)}
@@ -265,7 +390,7 @@ const SitraChat=(()=>{
  }
  function choose(id,title){
   if(!ui||id===room)return;
-  room=id;request++;messages=[];older=[];listBusy=false;poll=Date.now();clearUrls();
+  room=id;request++;messages=[];older=[];if(alertData?.room===id)dismissAlert();listBusy=false;poll=Date.now();clearUrls();
   ui.roomTitle.textContent=title;ui.form.hidden=false;ui.olderButton.hidden=true;ui.text.value='';ui.file.value='';
   ui.feed.replaceChildren();say('Cargando mensajes…');void refreshMessages(true);
  }
@@ -275,6 +400,7 @@ const SitraChat=(()=>{
   parent.replaceChildren(...[...rows.values()].sort((a,b)=>a.id-b.id).map(m=>{
    const article=get('article',null,'sitra-chat-msg'+(m.sender===me.id?' own':''));
    const meta=get('header',(m.sender===me.id?'Vos':m.author)+' · '+new Date(m.sent_at).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short'}));
+   if(m.sender===me.id)meta.append(receiptMark(m.receipt));else article.dataset.chatIncoming=String(m.id);
    article.append(meta);if(m.body)article.append(get('p',m.body));
    if(m.file_name){
     article.append(button('⬇ '+m.file_name+' · '+Math.ceil(m.file_size/1024)+' KiB',()=>void attachment(m,false)));
@@ -297,6 +423,7 @@ const SitraChat=(()=>{
     if(!show&&messages.length&&data.length){const earliest=data[0].id;older.push(...messages.filter(m=>m.id<earliest&&!older.some(o=>o.id===m.id)))}
     messages=data;paintMessages();
    }
+   void readVisible();
    if(show)say('');else if(target.status.textContent==='No se pudo actualizar el chat. Volveremos a intentar.')say('');
   }catch(err){if(ui===target&&marker===request&&current(version))say(show?err.message:'No se pudo actualizar el chat. Volveremos a intentar.')}
   finally{if(ui===target&&marker===request)listBusy=false}
@@ -309,7 +436,7 @@ const SitraChat=(()=>{
    const data=await rpc('messages',{room:id,before});
    if(ui!==target||marker!==request)return;
    const scroll=target.feed.scrollHeight-target.feed.scrollTop;
-   older=[...data,...older];paintMessages();target.olderButton.hidden=data.length<50;target.feed.scrollTop=target.feed.scrollHeight-scroll;
+   older=[...data,...older];paintMessages();target.olderButton.hidden=data.length<50;target.feed.scrollTop=target.feed.scrollHeight-scroll;void readVisible();
   }catch(err){if(ui===target&&marker===request)say(err.message)}
   finally{if(ui===target)target.olderButton.disabled=false}
  }
@@ -350,6 +477,10 @@ const SitraChat=(()=>{
    }
   }catch(err){if(ui===target&&marker===request&&current(version))say(err.message)}
  }
+ document.addEventListener?.('pointerdown',unlockSound,{passive:true});
+ document.addEventListener?.('keydown',unlockSound);
+ document.addEventListener?.('visibilitychange',()=>{if(!document.hidden){periodic();void readVisible()}});
+ window.addEventListener?.('focus',()=>{periodic();void readVisible()});
  window.setInterval?.(periodic,5000);
- return {mount,clearSession,settingsHtml,bindSettings};
+ return {mount,clearSession,settingsHtml,bindSettings,mountNotices};
 })();

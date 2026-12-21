@@ -87,3 +87,50 @@
 .sitra-chat-config h3{margin:0 0 6px}
 .sitra-chat-config input{width:auto;vertical-align:middle}
 @media(max-width:700px){.sitra-chat-fab{right:19px;bottom:145px}.sitra-chat-grid{grid-template-columns:1fr}.sitra-chat-sidebar{max-height:23dvh;border-right:0;border-bottom:1px solid var(--border);grid-template-columns:1fr 1fr}.sitra-chat-sidebar>.primary{grid-column:1/-1}.sitra-chat-sidebar h3{display:none}.sitra-chat-feed{height:31dvh}.sitra-chat-actions input[type=file]{max-width:58%}}
+
+/* SITRA chat occupies its own space, in the same bottom row as the floating tools. */
+.sitra-chat-fab{right:166px;bottom:21px;width:60px;height:60px;z-index:52;display:grid;place-items:center;background:var(--blue);border:2px solid #79d0e2}
+.sitra-chat-fab svg{width:43px;height:43px;transform-origin:center;fill:#e9f9ff;pointer-events:none}
+.sitra-chat-fab svg .two{fill:#84e0ea}
+.sitra-chat-fab:focus-visible,.sitra-chat-alert button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+.sitra-chat-fab:hover svg{animation:sitra-chat-spin .55s ease-out}
+.sitra-chat-fab.chat-arrival svg{animation:sitra-chat-bounce 1s ease-in-out}
+.sitra-chat-badge{position:absolute;top:-5px;right:-6px;min-width:22px;padding:2px 5px;border-radius:14px;font-size:.75rem;font-weight:700;line-height:16px;background:#f4ba43;color:#243348;border:1px solid var(--panel)}
+.sitra-chat-badge[hidden]{display:none}
+@keyframes sitra-chat-spin{from{transform:rotateY(0)}to{transform:rotateY(1turn)}}
+@keyframes sitra-chat-bounce{0%,100%{transform:none}24%{transform:rotate(-13deg) scale(1.14)}45%{transform:rotate(11deg)}70%{transform:rotate(-5deg) scale(1.08)}}
+.sitra-chat-controls{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.sitra-chat .sitra-chat-person{display:flex;flex-wrap:wrap;align-items:center;column-gap:6px;row-gap:4px}
+.sitra-chat-presence,.sitra-chat-room-unread{display:inline-flex;align-items:center;gap:4px;font-size:.73rem;padding:2px 6px;border-radius:999px;color:var(--muted);border:1px solid var(--border)}
+.sitra-chat-presence::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.sitra-chat-presence.online{color:#136447;background:#e5f5ee;border-color:#a6d8bb}
+body.dark .sitra-chat-presence.online{color:#9de6c5;background:#1e483a;border-color:#3f816a}
+.sitra-chat-room-unread{font-weight:700;color:var(--text);background:var(--hover)}
+.sitra-chat-receipt{display:inline-block;margin-inline-start:.5em;font-size:1em;font-weight:700;letter-spacing:-.15em;padding-inline-end:.15em;color:var(--muted)}
+.sitra-chat-receipt.read{color:var(--blue);text-shadow:0 0 1px currentColor}
+body.dark .sitra-chat-receipt.read{color:#7ed9f0}
+.sitra-chat-alert{position:fixed;z-index:53;right:238px;bottom:25px;display:flex;align-items:center;gap:4px;width:min(300px,calc(100vw - 28px));background:var(--panel);border:1px solid var(--border);border-inline-start:4px solid var(--accent);border-radius:10px;padding:4px;box-shadow:0 8px 25px #0921374d}
+.sitra-chat>.sitra-chat-alert{position:absolute;right:12px;top:4rem;bottom:auto}
+.sitra-chat-alert .sitra-chat-alert-open,.sitra-chat-alert .sitra-chat-alert-close{color:var(--text);border:0;background:var(--panel);box-shadow:none}
+.sitra-chat-alert-open{flex:1;min-width:0;text-align:left}
+.sitra-chat-alert-label span{display:block;font-size:.8rem;font-weight:400;color:var(--muted)}
+.sitra-chat-alert-label{overflow-wrap:anywhere}
+.sitra-chat-alert-close{font-size:1.15rem;line-height:1}
+@media(max-width:760px){
+ .sitra-chat-fab{right:144px;bottom:calc(87px + env(safe-area-inset-bottom,0px));width:49px;height:49px}
+ .sitra-chat-fab svg{width:37px;height:37px}
+ .sitra-chat-alert{right:12px;bottom:auto;top:calc(66px + env(safe-area-inset-top,0px))}
+}
+@media(prefers-reduced-motion:reduce){.sitra-chat-fab:hover svg,.sitra-chat-fab.chat-arrival svg{animation:none}}
+#sitra-chat-private-notices{margin-block:12px;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--panel)}
+#sitra-chat-private-notices h3{margin:0 0 6px}
+.sitra-chat-notice-list{padding:0;margin:0;list-style:none;max-height:220px;overflow:auto}
+.sitra-chat-notice-list button{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sitra-chat .sitra-chat-sidebar{position:static;inset:auto;width:auto;transform:none;box-shadow:none}
+@media(max-width:700px){
+ .sitra-chat .sitra-chat-sidebar{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ .sitra-chat .sitra-chat-sidebar>div{min-width:0}
+ .sitra-chat .sitra-chat-sidebar .sitra-chat-person{padding-inline:8px}
+ .sitra-chat-head h2{font-size:1rem;line-height:1.2;min-width:0}
+ .sitra-chat-controls button{padding:6px 8px;font-size:.77rem}
+}

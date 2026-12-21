@@ -94,8 +94,29 @@ function cloudAuthReady(){if(!cloudConfigured){modal('Conexión pendiente','<p>I
 function authRedirect(){return typeof oauthReturnUrl==='function'?oauthReturnUrl():location.origin+location.pathname}
 async function google(){if(!accepted()||!cloudAuthReady())return;try{sessionStorage.setItem('accepted','yes');sessionStorage.setItem(trustKey,$('#trustedDevice')?.checked?'yes':'no');let {error}=await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:authRedirect()}});if(error)throw error}catch(err){sessionStorage.removeItem('accepted');sessionStorage.removeItem(trustKey);toast('Google: '+err.message,true)}}
 function validAuthEmail(value){let email=String(value||'').trim();return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)?email:''}
-function signup(){if(!accepted()||!cloudAuthReady())return;modal('Crear cuenta','<p>Recibirás un código de verificación. El acceso queda sujeto a aprobación del administrador.</p>'+field('Correo electrónico','signupEmail','','email','required'),async()=>{let email=validAuthEmail($('#signupEmail').value);if(!email)return toast('Ingresá un correo válido.',true);try{let {error}=await sb.auth.signInWithOtp({email,options:{shouldCreateUser:true}});if(error)throw error;signupCode(email)}catch(err){toast('No se pudo solicitar el código: '+err.message,true)}},'Enviar código')}
-function signupCode(email){modal('Código de acceso','<p>Revisá tu correo, incluso Spam.</p>'+field('Código de verificación','otp','','text','maxlength="10" required'),async()=>{let token=$('#otp').value.trim();if(!/^[A-Za-z0-9]{6,10}$/.test(token)){toast('Ingresá el código recibido.',true);return signupCode(email)}try{let {data,error}=await sb.auth.verifyOtp({email,token,type:'email'});if(error)throw error;passwordPrompt('Definir contraseña',data.session)}catch(err){toast('Código no verificado: '+err.message,true);signupCode(email)}},'Verificar')}
+function signup(){
+ if(!accepted()||!cloudAuthReady())return;
+ modal('Crear cuenta','<p>Te enviaremos un código de 6 dígitos. El acceso queda sujeto a aprobación del administrador.</p>'+field('Correo electrónico','signupEmail','','email','required'),async()=>{
+  const email=validAuthEmail($('#signupEmail').value);
+  if(!email)return toast('Ingresá un correo válido.',true);
+  try{
+   const {error}=await sb.auth.signInWithOtp({email,options:{shouldCreateUser:true}});
+   if(error)throw error;
+   signupCode(email);
+  }catch(err){toast('No se pudo solicitar el código. Intentá de nuevo más tarde.',true)}
+ },'Enviar código');
+}
+function signupCode(email){
+ modal('Código de acceso','<p>Ingresá el código de 6 dígitos que recibiste. Revisá también Spam.</p>'+field('Código de verificación','otp','','text','inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required'),async()=>{
+  const token=$('#otp').value.trim();
+  if(!/^[0-9]{6}$/.test(token)){toast('Ingresá los 6 dígitos del correo.',true);return signupCode(email)}
+  try{
+   const {data,error}=await sb.auth.verifyOtp({email,token,type:'email'});
+   if(error||!data?.session)throw new Error('Código no verificado');
+   passwordPrompt('Definir contraseña',data.session);
+  }catch{toast('No se pudo verificar el código. Revisalo o solicitá uno nuevo.',true);signupCode(email)}
+ },'Verificar');
+}
 function passwordPrompt(title,session){modal(title,field('Nueva contraseña (mínimo 12 caracteres)','np','','password','minlength="12" required'),async()=>{let password=$('#np').value;if(password.length<12){toast('La contraseña debe tener al menos 12 caracteres.',true);return passwordPrompt(title,session)}try{let {error}=await sb.auth.updateUser({password});if(error)throw error;toast('Contraseña actualizada');await startCloud(session)}catch(err){toast(err.message,true);passwordPrompt(title,session)}},'Guardar');const d=$('#modal'),previous=d.onclose;d.onclose=()=>{if(d.returnValue==='ok')previous();else sb.auth.signOut().catch(()=>{})}}
 function recover(){if(!cloudAuthReady())return;modal('Recuperar contraseña','<p>Ingresá el correo de tu cuenta.</p>'+field('Correo electrónico','recoverEmail',validAuthEmail($('#email')?.value)||'','email','required'),async()=>{let email=validAuthEmail($('#recoverEmail').value);if(!email)return toast('Ingresá un correo válido.',true);try{let {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:authRedirect()});if(error)throw error;modal('Solicitud enviada','<p>Si corresponde, recibirás las instrucciones por correo. Revisá también Spam.</p>')}catch(err){toast('No se pudo solicitar el recupero: '+err.message,true)}},'Enviar instrucciones')}
 
@@ -143,7 +164,7 @@ function profile(){let p=list('profile').find(x=>x.userId===me.id)||{};$('#conte
 function saveProfile(){let p=list('profile').find(x=>x.userId===me.id)||{};save('profile',{...p,userId:me.id,name:$('#pn').value,legajo:$('#pl').value,cargo:$('#pc').value,oficina:$('#po').value},p.id||(sb?me.id:'00000000-0000-4000-8000-000000000030'));render()}
 function photo(){let i=document.createElement('input');i.type='file';i.accept='image/png,image/jpeg,image/webp';i.onchange=()=>{let f=i.files[0];if(!f||f.size>500000)return toast('Máximo 500 KB',true);let rd=new FileReader();rd.onload=()=>{let p=list('profile').find(x=>x.userId===me.id)||{};save('profile',{...p,userId:me.id,photo:rd.result},p.id||(sb?me.id:'00000000-0000-4000-8000-000000000030'));render()};rd.readAsDataURL(f)};i.click()}
 function changePassword(){if(!sb)return toast('Requiere Supabase',true);modal('Cambiar contraseña',field('Nueva contraseña','np','','password','minlength="12" required'),async()=>{let {error}=await sb.auth.updateUser({password:$('#np').value});toast(error?error.message:'Contraseña actualizada',!!error)},'Guardar')}
-function notices(){showTable(heading('Notificaciones','Bandeja y comunicaciones',btn('Nueva notificación','plus','editNotice()','primary')),notifications().map(n=>({...n,read:(n.readBy||[]).includes(me.email)?'Leída':'Nueva'})),noticeCols,'notification',r=>ib('check',"readNotice('"+r.id+"')",'Marcar leída')+((r.from===me.email||me.role==='SuperAdmin')?ib('edit',"editNotice('"+r.id+"')",'Editar')+ib('trash',"remove('notification','"+r.id+"')",'Eliminar'):''),['Leída','Nueva'])}
+function notices(){showTable(heading('Notificaciones','Bandeja y comunicaciones',btn('Nueva notificación','plus','editNotice()','primary'))+'<section id="sitra-chat-private-notices" hidden></section>',notifications().map(n=>({...n,read:(n.readBy||[]).includes(me.email)?'Leída':'Nueva'})),noticeCols,'notification',r=>ib('check',"readNotice('"+r.id+"')",'Marcar leída')+((r.from===me.email||me.role==='SuperAdmin')?ib('edit',"editNotice('"+r.id+"')",'Editar')+ib('trash',"remove('notification','"+r.id+"')",'Eliminar'):''),['Leída','Nueva']);if(typeof SitraChat!=='undefined')SitraChat.mountNotices()}
 function readNotice(id){let n=list('notification').find(x=>x.id===id);save('notification',{...n,readBy:[...new Set([...(n.readBy||[]),me.email])]},id);render()}
 function noticeRecipients(){
  const users=cloudConfigured?(allowed('users')?list('user_view'):[]):[{name:me.name,email:me.email,active:true},...list('account')];
