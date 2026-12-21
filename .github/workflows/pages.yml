@@ -75,7 +75,7 @@ jobs:
           supabase db push --dry-run --yes --remote
           supabase db push --yes --remote
           echo "Migraciones verificadas y aplicadas." >> "$GITHUB_STEP_SUMMARY"
-      - name: Desplegar funciones de correo cuando cambian
+      - name: Desplegar funciones de correo e IA cuando cambian
         if: vars.SITRA_DB_MIGRATIONS_ENABLED == 'true'
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
@@ -84,10 +84,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="$(node -p "require('./docs/release.json').version")"
-          for function in notify send-auth-email; do
-            if [[ "$VERSION" == '0.4.9' ]] || [[ "$EVENT_NAME" == workflow_dispatch ]] ||
+          for function in notify send-auth-email calculin; do
+            if [[ "$EVENT_NAME" == workflow_dispatch ]] ||
                ! git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null ||
+               { [[ "$function" == calculin ]] && ! git diff --quiet "$PUSH_BEFORE" HEAD -- .github/workflows/pages.yml; } ||
                ! git diff --quiet "$PUSH_BEFORE" HEAD -- "supabase/functions/$function/" supabase/config.toml; then
               supabase functions deploy "$function" --use-api --yes
             fi
