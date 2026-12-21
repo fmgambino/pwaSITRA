@@ -89,7 +89,7 @@ jobs:
             if [[ "$VERSION" == '0.4.9' ]] || [[ "$EVENT_NAME" == workflow_dispatch ]] ||
                ! git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null ||
                ! git diff --quiet "$PUSH_BEFORE" HEAD -- "supabase/functions/$function/" supabase/config.toml; then
-              supabase functions deploy "$function" --use-api
+              supabase functions deploy "$function" --use-api --yes
             fi
           done
   publish:
