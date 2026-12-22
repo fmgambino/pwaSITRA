@@ -102,7 +102,9 @@ async function askCalcRemote(q){
   throw new CalcRemoteIssue(body?.code||({404:'undeployed',401:'session',403:'session',429:'limit',503:'config'})[status]||'network');
  }
  if(typeof data.answer!=='string'||!data.answer.trim())throw new CalcRemoteIssue('empty');
- return {answer:data.answer.slice(0,2400),source:'IA externa'+(typeof data.model==='string'&&/^gemini-[a-z0-9.-]+$/.test(data.model)?' · '+data.model:' · Gemini')}
+ const model=typeof data.model==='string'&&/^gemini-[a-z0-9.-]+$/.test(data.model)?data.model:'';
+ const source=data.source==='Open-Meteo'?'Internet · Open-Meteo':data.source==='Tavily + Gemini'&&model?'Internet · '+model+' + Tavily':data.source==='Tavily'?'Internet · Tavily':model?'IA externa · '+model:'';
+ return {answer:data.answer.slice(0,2400),source}
 }
 const calcErrorText={
  undeployed:'La función Calculín todavía no está desplegada en Supabase.',
