@@ -316,7 +316,7 @@ const SitraChat=(()=>{
   const syncSound=()=>{soundButton.textContent=sound?'Sonido activo':'Sonido silenciado';soundButton.setAttribute('aria-pressed',String(sound))};syncSound();
   controls.append(soundButton,button('Cerrar',()=>dialog?.close()));header.append(get('h2','Chat interno'),controls);
   const grid=get('div',null,'sitra-chat-grid'),sidebar=get('div',null,'sitra-chat-sidebar'),body=get('section',null,'sitra-chat-thread');
-  const conversationList=get('div'),peopleList=get('div'),roomTitle=get('h3','Elegí una conversación'),feed=get('div',null,'sitra-chat-feed'),status=get('p',null,'muted sitra-chat-status');
+  const conversationList=get('div'),peopleList=get('div'),officeFilter=get('select',null,'sitra-chat-office-filter'),roomTitle=get('h3','Elegí una conversación'),feed=get('div',null,'sitra-chat-feed'),status=get('p',null,'muted sitra-chat-status');
   sidebar.setAttribute('role','region');sidebar.setAttribute('aria-label','Conversaciones y personas');
   feed.setAttribute('aria-label','Mensajes de la conversación');status.setAttribute('role','status');
   feed.addEventListener('scroll',()=>void readVisible(),{passive:true});
@@ -333,14 +333,41 @@ const SitraChat=(()=>{
   const actions=get('div',null,'sitra-chat-actions');actions.append(emojis,file,send);
   form.append(text,actions);form.hidden=true;
   form.addEventListener('submit',ev=>{ev.preventDefault();void sendMessage()});
-  sidebar.append(button('Nuevo grupo',group,'primary'),get('h3','Conversaciones'),conversationList,get('h3','Personas'),peopleList);
+  const officeLabel=get('label',null,'sitra-chat-office-label');
+  officeLabel.append(get('span','Filtrar contactos por oficina'),officeFilter);
+  officeFilter.setAttribute('aria-label','Filtrar contactos por oficina');
+  officeFilter.addEventListener('change',()=>paintPeople());
+  sidebar.append(button('Nuevo grupo',group,'primary'),get('h3','Conversaciones'),conversationList,get('h3','Personas'),officeLabel,peopleList);
   body.append(roomTitle,olderButton,feed,status,form);grid.append(sidebar,body);dialog.append(header,grid);
-  ui={conversationList,peopleList,roomTitle,olderButton,feed,status,form,text,file,send};
+  ui={conversationList,peopleList,officeFilter,roomTitle,olderButton,feed,status,form,text,file,send};
   const opened=dialog;dialog.addEventListener('close',()=>{if(dialog!==opened)return;const restore=previousFocus;clearScreen();if(restore?.isConnected)restore.focus()});
   document.body.append(dialog);dialog.showModal();pulse=Date.now();void refreshSidebar();
   if(pendingRoom){const target=pendingRoom;pendingRoom=null;choose(target.room,target.room_label||target.author||'Chat interno')}
   if(alertData)dismissAlert();
   void inbox();
+ }
+ // Keep the directory complete for group creation. The office filter is only a
+ // presentation filter for the contact list, never an authorization decision.
+ function officeName(p){return typeof p.office==='string'?p.office.trim().replace(/\s+/g,' '):''}
+ function officeKey(p){const name=officeName(p);return name?'office:'+name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('es'):'none'}
+ function paintPeople(refreshOptions=false){
+  if(!ui)return;
+  const select=ui.officeFilter;
+  if(refreshOptions||!select.options.length){
+   const selected=select.value||'all',offices=new Map();
+   for(const p of people){const key=officeKey(p);if(key!=='none'&&!offices.has(key))offices.set(key,officeName(p))}
+   const options=[['all','Todas las oficinas'],...[...offices].sort((a,b)=>a[1].localeCompare(b[1],'es'))];
+   if(people.some(p=>officeKey(p)==='none'))options.push(['none','Sin oficina asignada']);
+   // Retain the current filter if the office disappears during a refresh.
+   if(selected!=='all'&&!options.some(([key])=>key===selected))options.push([selected,select.selectedOptions[0]?.textContent||'Oficina seleccionada']);
+   select.replaceChildren(...options.map(([key,label])=>{const opt=get('option',label);opt.value=key;return opt}));
+   select.value=selected;
+  }
+  const filtered=people.filter(p=>select.value==='all'||officeKey(p)===select.value);
+  ui.peopleList.replaceChildren(...(filtered.length?filtered.map(p=>{
+   const b=button(null,()=>void create('direct',{peer:p.id},p.name||'Usuario'),'sitra-chat-person');
+   b.append(get('span',p.name||'Usuario'),presence(p.online),get('small',officeName(p)||'Sin oficina asignada','sitra-chat-office'));return b;
+  }):[get('p',people.length?'No hay contactos en esta oficina.':'No hay otros usuarios activos.','muted')]));
  }
  async function refreshSidebar(){
   if(directoryBusy||!ui)return;
@@ -349,10 +376,7 @@ const SitraChat=(()=>{
    const [directory,conversations]=await Promise.all([rpc('directory',{},version),rpc('rooms',{},version)]);
    if(!current(version)||ui!==target)return;
    people=directory.slice().sort((a,b)=>Number(b.online)-Number(a.online)||(a.name||'').localeCompare(b.name||'','es'));rooms=conversations;
-   target.peopleList.replaceChildren(...(people.length?people.map(p=>{
-    const b=button(null,()=>void create('direct',{peer:p.id},p.name||'Usuario'),'sitra-chat-person');
-    b.append(get('span',p.name||'Usuario'),presence(p.online));return b;
-   }):[get('p','No hay otros usuarios activos.','muted')]));
+   paintPeople(true);
    target.conversationList.replaceChildren(...(rooms.length?rooms.map(r=>{
     const b=button(null,()=>choose(r.id,r.label),'sitra-chat-person');
     b.append(get('span',(r.is_group?'Grupo · ':'')+r.label));
@@ -375,7 +399,7 @@ const SitraChat=(()=>{
   const modal=get('dialog',null,'sitra-chat-group');extraDialog=modal;modal.setAttribute('aria-label','Nuevo grupo');
   const form=get('form'),name=get('input'),available=get('div',null,'sitra-chat-members'),selection=[],hint=get('p','Elegí de 1 a 29 integrantes.','muted');
   name.required=true;name.maxLength=100;name.placeholder='Nombre del grupo';name.setAttribute('aria-label','Nombre del grupo');
-  for(const p of people){const input=get('input'),label=get('label',null,'notice-option');input.type='checkbox';input.value=p.id;label.append(input,get('span',p.name||'Usuario'));available.append(label);selection.push(input)}
+  for(const p of people){const input=get('input'),label=get('label',null,'notice-option');input.type='checkbox';input.value=p.id;label.append(input,get('span',(p.name||'Usuario')+' · '+(officeName(p)||'Sin oficina asignada')));available.append(label);selection.push(input)}
   const submit=get('button','Crear grupo','primary');submit.type='submit';
   form.append(get('h2','Nuevo grupo'),name,hint,available,button('Cancelar',()=>modal.close()),submit);
   form.addEventListener('submit',async ev=>{

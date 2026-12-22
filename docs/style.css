@@ -134,3 +134,8 @@ body.dark .sitra-chat-receipt.read{color:#7ed9f0}
  .sitra-chat-head h2{font-size:1rem;line-height:1.2;min-width:0}
  .sitra-chat-controls button{padding:6px 8px;font-size:.77rem}
 }
+/* Chat contact office filter (0.4.11). */
+.sitra-chat-office-label{display:grid;gap:4px;color:var(--text);font-size:.8rem;min-width:0}
+.sitra-chat-office-filter{width:100%;min-width:0;font:inherit}
+.sitra-chat .sitra-chat-office{flex:0 0 100%;color:var(--muted);font-size:.75rem;overflow-wrap:anywhere}
+@media(max-width:700px){.sitra-chat .sitra-chat-office-label{grid-column:1/-1}}

@@ -321,7 +321,7 @@ function recover(){if(!cloudAuthReady())return;modal('Recuperar contraseña','<p
 async function logout(){
  if(!me)return;try{sessionStorage.removeItem(routeKey())}catch{}if(typeof resetNoticeSession==='function')resetNoticeSession();const pending=cloudConfigured&&db.queue.length;if(pending)toast('Los cambios pendientes quedan guardados; se enviarán al volver a iniciar sesión.');
  log('Cerrar sesión','Acceso');await sync();clearLease();window.SITRA_PWA?.nextLogin();if(sb){try{await sb.auth.signOut({scope:'local'})}catch{}}
- me=null;accountPending=false;document.body.classList.remove('account-pending');document.querySelector('#pendingGate')?.remove();cloudConnected=false;cloudOffline=false;route='home';loginScreen()
+ selected.clear();selectedOwner=null;me=null;accountPending=false;document.body.classList.remove('account-pending');document.querySelector('#pendingGate')?.remove();cloudConnected=false;cloudOffline=false;route='home';loginScreen()
 }
 function go(r){if(!allowed(r))return toast('Sin permiso',true);route=r;search='';page=1;filter='Todos';rememberRoute();log('Consultar',r);render()}
 function avatar(){let p=list('profile').find(x=>x.userId===me.id);return p?.photo?'<img class="avatar" src="'+e(p.photo)+'" alt="Foto">':'<span class="avatar">'+e(me.name.slice(0,2).toUpperCase())+'</span>'}
@@ -343,13 +343,19 @@ const baseCols=[['expediente','Expediente'],['fecha','Fecha'],['concepto','Conce
 const defaultStates=[['Pendiente','#d9a321'],['Revisado','#1686be'],['Aprobado','#12855c'],['Devuelto','#a66b19'],['Rechazado','#b7413e'],['En otra oficina','#4779aa'],['Rendido','#12855c'],['En revisión','#1686be']];
 function states(){return [...defaultStates,...list('state').map(x=>[x.name,x.color])]}
 function recordCols(){let seen=new Map(baseCols);for(let r of list('record'))for(let [k,v] of Object.entries(r.extra||{}))if(!seen.has('extra:'+k))seen.set('extra:'+k,k);return [...seen]}
-let tableState={},currentRows=[],selected=new Set();
+let tableState={},currentRows=[],selected=new Set(),selectedOwner=null;
+const tablePageSizes=[5,10,25,50,100,250,500,1000],pageSizesByKind=new Map();
+function changeTableSize(input){const n=Number(input);if(!tablePageSizes.includes(n))return;size=n;pageSizesByKind.set(tableState.kind,n);page=1;renderTable()}
+function changeTablePage(delta){page=Math.max(1,Math.min(Math.ceil(currentRows.length/size)||1,page+delta));renderTable()}
+function changeTableSearch(value){search=value;page=1;renderTable(true)}
+function changeTableFilter(value){filter=value;page=1;renderTable()}
+function currentPageRows(){return currentRows.slice((page-1)*size,page*size)}
 function val(r,k){return k.startsWith('extra:')?r.extra?.[k.slice(6)]:r[k]}
 function cell(r,k){let v=val(r,k);if(k==='estado'){let color=states().find(x=>x[0]===v)?.[1]||'#64748b';if(!/^#[0-9a-f]{6}$/i.test(color))color='#64748b';return '<span class="tag" style="background:'+color+'22;color:var(--text);border-left:4px solid '+color+'">'+e(v)+'</span>'}if(k==='importe')return e(money(v));if(['at','created'].includes(k))return e(fmt(v));return e(v??'—')}
-function tableHtml(rows,cols,kind,actions,filters=[]){tableState={rows,cols,kind,actions,filters};currentRows=rows.filter(r=>(filter==='Todos'||Object.values(r).some(v=>String(v)===filter))&&norm(JSON.stringify(r)).includes(norm(search)));let max=Math.max(1,Math.ceil(currentRows.length/size));page=Math.min(page,max);let pg=()=>'<div class="pager"><span>'+ (currentRows.length?(page-1)*size+1:0)+'–'+Math.min(page*size,currentRows.length)+' de '+currentRows.length+'</span><div class="actions"><label>Filas <select onchange="size=Number(this.value);page=1;renderTable()">'+[5,10,25,50,100,250,500,1000].map(n=>'<option '+(n===size?'selected':'')+'>'+n+'</option>').join('')+'</select></label><button '+(page===1?'disabled':'')+' onclick="page--;renderTable()">'+icon('left')+'</button>'+page+' / '+max+'<button '+(page===max?'disabled':'')+' onclick="page++;renderTable()">'+icon('right')+'</button></div></div>';return '<div class="panel tablepanel"><div class="tabletools"><input id="search" class="search" placeholder="Buscar en todos los campos…" value="'+e(search)+'" oninput="search=this.value;page=1;renderTable(true)">'+(filters.length?'<select style="width:auto" onchange="filter=this.value;page=1;renderTable()">'+['Todos',...filters].map(x=>'<option '+(filter===x?'selected':'')+'>'+e(x)+'</option>').join('')+'</select>':'')+'<div class="actions">'+(kind==='record'?btn('Importar','upload','importFile()')+btn('Seleccionar todos','check','selectAll()')+btn('Eliminar ('+selected.size+')','trash','deleteSelected()','danger'):'')+btn('Exportar','download','exportPopup()')+'</div></div>'+pg()+'<div class="tablewrap"><table><thead><tr>'+(kind==='record'?'<th><input type="checkbox" aria-label="Seleccionar página" onclick="selectPage(this.checked)"></th>':'')+cols.map(c=>'<th>'+e(c[1])+'</th>').join('')+(actions?'<th>Acciones</th>':'')+'</tr></thead><tbody>'+currentRows.slice((page-1)*size,page*size).map(r=>'<tr>'+(kind==='record'?'<td><input type="checkbox" '+(selected.has(r.id)?'checked':'')+' onchange="toggleSelect(\''+r.id+'\',this.checked)"></td>':'')+cols.map(([k])=>'<td>'+cell(r,k)+'</td>').join('')+(actions?'<td>'+actions(r)+'</td>':'')+'</tr>').join('')+(!currentRows.length?'<tr><td colspan="'+(cols.length+2)+'" class="empty">No hay resultados.</td></tr>':'')+'</tbody></table></div>'+pg()+'</div>'}
+function tableHtml(rows,cols,kind,actions,filters=[]){tableState={rows,cols,kind,actions,filters};size=pageSizesByKind.get(kind)||10;if(selectedOwner!==me?.id){selected.clear();selectedOwner=me?.id}if(kind==='record'){const available=new Set(rows.map(r=>r.id));for(const id of selected)if(!available.has(id))selected.delete(id)}currentRows=rows.filter(r=>(filter==='Todos'||Object.values(r).some(v=>String(v)===filter))&&norm(JSON.stringify(r)).includes(norm(search)));let max=Math.max(1,Math.ceil(currentRows.length/size));page=Math.max(1,Math.min(page,max));let pg=()=>'<div class="pager"><span>'+ (currentRows.length?(page-1)*size+1:0)+'–'+Math.min(page*size,currentRows.length)+' de '+currentRows.length+'</span><div class="actions"><label>Filas <select aria-label="Filas por página" onchange="changeTableSize(this.value)">'+tablePageSizes.map(n=>'<option value="'+n+'" '+(n===size?'selected':'')+'>'+n+'</option>').join('')+'</select></label><button '+(page===1?'disabled':'')+' aria-label="Página anterior" onclick="changeTablePage(-1)">'+icon('left')+'</button>'+page+' / '+max+'<button '+(page===max?'disabled':'')+' aria-label="Página siguiente" onclick="changeTablePage(1)">'+icon('right')+'</button></div></div>';return '<div class="panel tablepanel"><div class="tabletools"><input id="search" class="search" placeholder="Buscar en todos los campos…" value="'+e(search)+'" oninput="changeTableSearch(this.value)">'+(filters.length?'<select style="width:auto" onchange="changeTableFilter(this.value)">'+['Todos',...filters].map(x=>'<option '+(filter===x?'selected':'')+'>'+e(x)+'</option>').join('')+'</select>':'')+'<div class="actions">'+(kind==='record'?btn('Importar','upload','importFile()')+btn('Seleccionar todos','check','selectAll()')+btn('Eliminar ('+selected.size+')','trash','deleteSelected()','danger'):'')+btn('Exportar','download','exportPopup()')+'</div></div>'+pg()+'<div class="tablewrap"><table><thead><tr>'+(kind==='record'?'<th><input type="checkbox" aria-label="Seleccionar página" '+(currentPageRows().length&&currentPageRows().every(r=>selected.has(r.id))?'checked':'')+' onclick="selectPage(this.checked)"></th>':'')+cols.map(c=>'<th>'+e(c[1])+'</th>').join('')+(actions?'<th>Acciones</th>':'')+'</tr></thead><tbody>'+currentPageRows().map(r=>'<tr>'+(kind==='record'?'<td><input type="checkbox" '+(selected.has(r.id)?'checked':'')+' onchange="toggleSelect(\''+r.id+'\',this.checked)"></td>':'')+cols.map(([k])=>'<td>'+cell(r,k)+'</td>').join('')+(actions?'<td>'+actions(r)+'</td>':'')+'</tr>').join('')+(!currentRows.length?'<tr><td colspan="'+(cols.length+2)+'" class="empty">No hay resultados.</td></tr>':'')+'</tbody></table></div>'+pg()+'</div>'}
 function renderTable(focus=false){let pos=$('#search')?.selectionStart;$('#table').innerHTML=tableHtml(tableState.rows,tableState.cols,tableState.kind,tableState.actions,tableState.filters);if(focus){$('#search').focus();$('#search').setSelectionRange(pos,pos)}}
 function showTable(h,rs,cols,k,acts,fs=[]){$('#content').innerHTML=h+'<div id="table" style="margin-top:18px">'+tableHtml(rs,cols,k,acts,fs)+'</div>'}
-function toggleSelect(id,on){on?selected.add(id):selected.delete(id);renderTable()}function selectPage(on){currentRows.slice((page-1)*size,page*size).forEach(r=>on?selected.add(r.id):selected.delete(r.id));renderTable()}function selectAll(){if(currentRows.every(r=>selected.has(r.id)))currentRows.forEach(r=>selected.delete(r.id));else currentRows.forEach(r=>selected.add(r.id));renderTable()}function deleteSelected(){if(!selected.size)return toast('Seleccioná registros',true);ask('Eliminar seleccionados','Se eliminarán '+selected.size+' registros.',()=>{selected.forEach(id=>{if(db.items[id]?.kind==='record')save('record',db.items[id].data,id,true)});selected.clear();render()})}
+function toggleSelect(id,on){on?selected.add(id):selected.delete(id);renderTable()}function selectPage(on){currentPageRows().forEach(r=>on?selected.add(r.id):selected.delete(r.id));renderTable()}function selectAll(){if(currentRows.every(r=>selected.has(r.id)))currentRows.forEach(r=>selected.delete(r.id));else currentRows.forEach(r=>selected.add(r.id));renderTable()}function deleteSelected(){if(!selected.size)return toast('Seleccioná registros',true);ask('Eliminar seleccionados','Se eliminarán '+selected.size+' registros.',()=>{selected.forEach(id=>{if(db.items[id]?.kind==='record')save('record',db.items[id].data,id,true)});selected.clear();render()})}
 function records(){showTable(heading('Registros','Formulario unificado de expedientes y rendiciones',btn('Estados','settings','newState()')+btn('Nuevo registro','plus','editRecord()','primary')),list('record'),recordCols(),'record',r=>ib('info',"viewRecord('"+r.id+"')",'Ver')+ib('edit',"editRecord('"+r.id+"')",'Editar')+ib('trash',"remove('record','"+r.id+"')",'Eliminar'),states().map(x=>x[0]))}
 function viewRecord(id){let r=list('record').find(x=>x.id===id);modal('Detalle del registro',recordCols().map(([k,l])=>'<p><b>'+e(l)+':</b> '+e(val(r,k)||'—')+'</p>').join(''),null,'Cerrar')}
 function newState(){modal('Nuevo estado',field('Nombre','sn','','text','required')+field('Color','sc','#1686be','color'),()=>{let name=$('#sn').value.trim();if(states().some(x=>norm(x[0])===norm(name)))return toast('Estado duplicado',true);save('state',{name,color:$('#sc').value});render()},'Guardar')}
@@ -422,9 +428,85 @@ function system(){let h=heading('Sistema','Configuración exclusiva del SuperAdm
 function saveSettings(){save('config',{...(list('config')[0]||{}),title:$('#st').value,subtitle:$('#ss').value,logo:$('#sl').value,favicon:$('#sf').value,appIcon:$('#si').value,footer:$('#sft').value},'00000000-0000-4000-8000-000000000040');render()}
 function download(data,name,type){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500)}
 function backup(){download(JSON.stringify({version:C.version,at:now(),data:db},null,2),'sitra-respaldo.json','application/json');log('Exportar','Respaldo')}
-function exportPopup(){modal('Exportar resultados','<p>'+currentRows.length+' registros filtrados · todas las páginas.</p>'+sel('Formato','format',['CSV','Excel','PDF'],'CSV'),()=>exportData($('#format').value),'Exportar')}
+function exportRows(scope,state=tableState,filtered=currentRows){
+ if(scope==='all')return state.rows;
+ if(scope==='selected')return state.kind==='record'?state.rows.filter(r=>selected.has(r.id)):[];
+ return filtered;
+}
+function exportPopup(){
+ const owner=me?.id,kind=tableState.kind;
+ const choices=[['filtered','Resultados filtrados · '+currentRows.length],['all','Todos los registros disponibles · '+tableState.rows.length]];
+ if(kind==='record')choices.unshift(['selected','Registros seleccionados · '+exportRows('selected').length]);
+ const initial=kind==='record'&&exportRows('selected').length?'selected':'filtered';
+ modal('Exportar resultados','<p>Elegí el alcance. La exportación incluye todas las páginas del alcance elegido.</p>'+
+ '<label class="field">Exportar<select id="exportScope">'+choices.map(([v,l])=>'<option value="'+v+'" '+(v===initial?'selected':'')+(v==='selected'&&!exportRows(v).length?' disabled':'')+'>'+e(l)+'</option>').join('')+'</select></label>'+
+ sel('Formato','format',['CSV','Excel','PDF'],'CSV'),()=>{
+  if(!me||me.id!==owner||tableState.kind!==kind||!allowed(route))return toast('La vista cambió. Volvé a abrir la exportación.',true);
+  exportData($('#format').value,$('#exportScope').value);
+ },'Exportar');
+}
 function safe(v){let s=String(v??'');return /^[=+\-@\t\r]/.test(s)?"'"+s:s}
-function exportData(f){let cs=tableState.cols,rs=currentRows.map(r=>cs.map(([k])=>['at','created'].includes(k)?fmt(val(r,k)):safe(val(r,k)))),heads=cs.map(c=>c[1]),name='SITRA-'+tableState.kind+'-'+date();if(f==='CSV')download('\uFEFF'+[heads,...rs].map(r=>r.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(';')).join('\r\n'),name+'.csv','text/csv;charset=utf-8');else if(f==='Excel'){if(!window.XLSX)return toast('Librería Excel no disponible',true);let w=XLSX.utils.book_new();XLSX.utils.book_append_sheet(w,XLSX.utils.aoa_to_sheet([heads,...rs]),'Registros');XLSX.writeFile(w,name+'.xlsx')}else{if(!window.jspdf)return toast('Librería PDF no disponible',true);let doc=new jspdf.jsPDF({orientation:'landscape'});doc.setFillColor(7,93,145);doc.rect(0,0,297,25,'F');doc.setTextColor(255);doc.setFontSize(15);doc.text(settings.title+' | '+settings.subtitle,12,11);doc.setFontSize(9);doc.text('Extraoficial · Solicitante: '+me.name+' · '+fmt(now()),12,19);doc.autoTable({head:[heads],body:rs,startY:30,styles:{fontSize:7,overflow:'linebreak'},headStyles:{fillColor:[7,93,145]}});doc.save(name+'.pdf')}log('Exportar',tableState.kind,f);toast('Exportado')}
+function exportText(r,k){return ['at','created'].includes(k)?fmt(val(r,k)):String(val(r,k)??'')}
+function pdfColumnWidth(k,label){
+ if(['concepto','observaciones','message','detail','email'].includes(k))return 62;
+ if(['expediente','actor','name','title','origen'].includes(k))return 43;
+ if(String(label).length>28)return 48;
+ return 31;
+}
+function pdfColumnGroups(cs,width){
+ if(!cs.length)return [];
+ const make=(c,i)=>({index:i,width:Math.min(width,pdfColumnWidth(c[0],c[1]))});
+ const repeated=make(cs[0],0),groups=[];let current=[repeated],used=repeated.width;
+ for(let i=1;i<cs.length;i++){
+  const c=make(cs[i],i);
+  if(current.length>1&&used+c.width>width){groups.push(current);current=[repeated];used=repeated.width}
+  current.push(c);used+=c.width;
+ }
+ groups.push(current);return groups;
+}
+function exportPdf(cs,rs,name){
+ if(!window.jspdf?.jsPDF||!window.jspdf.jsPDF.API?.autoTable)return toast('Librería PDF no disponible',true);
+ const doc=new jspdf.jsPDF({orientation:'landscape',format:'a4',unit:'mm'});
+ const w=doc.internal.pageSize.getWidth(),h=doc.internal.pageSize.getHeight(),margin=10,groups=pdfColumnGroups(cs,w-margin*2);
+ const printedAt=fmt(now()),title=settings.title+' | '+settings.subtitle;
+ const banner=(i)=>{
+  doc.setFillColor(7,93,145);doc.rect(0,0,w,25,'F');doc.setTextColor(255);doc.setFontSize(13);
+  doc.text(title,margin,8,{maxWidth:w-margin*2});
+  doc.setFontSize(9);doc.text('Extraoficial · Solicitante: '+me.name+' · '+printedAt,margin,15,{maxWidth:w-margin*2});
+  doc.text('Registros: '+rs.length+' · Bloque de columnas '+(i+1)+' / '+groups.length,margin,21,{maxWidth:w-margin*2});
+ };
+ groups.forEach((group,i)=>{
+  if(i)doc.addPage();
+  const total=group.reduce((n,c)=>n+c.width,0),scale=(w-margin*2)/total;
+  doc.autoTable({
+   head:[group.map(c=>cs[c.index][1])],
+   body:rs.map(r=>group.map(c=>r[c.index])),
+   columnStyles:Object.fromEntries(group.map((c,j)=>[j,{cellWidth:c.width*scale}])),
+   margin:{left:margin,right:margin,top:30,bottom:14},startY:30,
+   styles:{fontSize:9,overflow:'linebreak',cellPadding:2,valign:'top',lineWidth:.1,lineColor:[210,224,232]},
+   headStyles:{fillColor:[7,93,145],textColor:255,fontStyle:'bold'},
+   alternateRowStyles:{fillColor:[240,246,249]},showHead:'everyPage',rowPageBreak:'avoid',
+   didDrawPage:()=>banner(i)
+  });
+ });
+ const pages=doc.getNumberOfPages();
+ for(let n=1;n<=pages;n++){doc.setPage(n);doc.setTextColor(70);doc.setFontSize(9);doc.text('Página '+n+' / '+pages,w-margin,h-6,{align:'right'})}
+ doc.save(name+'.pdf');
+ return true;
+}
+function exportData(f,scope='filtered'){
+ const cs=tableState.cols,rows=exportRows(scope),heads=cs.map(c=>c[1]),rs=rows.map(r=>cs.map(([k])=>exportText(r,k))),name='SITRA-'+tableState.kind+'-'+date();
+ if(!rows.length)return toast('No hay resultados para exportar',true);
+ try{
+  if(f==='CSV')download('\uFEFF'+[heads,...rs].map(r=>r.map(v=>'"'+safe(v).replaceAll('"','""')+'"').join(';')).join('\r\n'),name+'.csv','text/csv;charset=utf-8');
+  else if(f==='Excel'){
+   if(!window.XLSX)return toast('Librería Excel no disponible',true);
+   const w=XLSX.utils.book_new();XLSX.utils.book_append_sheet(w,XLSX.utils.aoa_to_sheet([heads,...rs].map(r=>r.map(safe))),'Registros');XLSX.writeFile(w,name+'.xlsx');
+  }else if(f==='PDF'){if(!exportPdf(cs,rs,name))return}
+  else return toast('Formato no reconocido',true);
+  log('Exportar',tableState.kind,f+' · '+rows.length+' registros');toast('Exportado');
+ }catch(err){toast('No se pudo exportar: '+err.message,true)}
+}
 function csvParse(s){s=s.replace(/^\uFEFF/,'');let sep=s.split(/\r?\n/)[0].includes(';')?';':',',out=[],row=[],v='',q=false;for(let i=0;i<s.length;i++){let c=s[i];if(c==='"'){if(q&&s[i+1]==='"'){v+='"';i++}else q=!q}else if(!q&&c===sep){row.push(v);v=''}else if(!q&&c==='\n'){row.push(v.replace(/\r$/,''));out.push(row);row=[];v=''}else v+=c}if(v||row.length){row.push(v);out.push(row)}return out}
 function importFile(){let i=document.createElement('input');i.type='file';i.accept='.xls,.xlsx,.csv';i.onchange=async()=>{try{let f=i.files[0];if(!f)return;let sheets;if(f.name.toLowerCase().endsWith('.csv'))sheets=[[f.name,csvParse(await f.text())]];else{if(!window.XLSX)throw Error('Librería Excel no disponible');let w=XLSX.read(await f.arrayBuffer(),{type:'array'});sheets=w.SheetNames.map(n=>[n,XLSX.utils.sheet_to_json(w.Sheets[n],{header:1,raw:false,defval:''})])}let data=[],dupes=0,seen=new Set(list('record').map(r=>norm(r.expediente))),aliases={expediente:['expediente','nro expediente','numero expediente','expte','htc','h.t.c.','nro htc'],fecha:['fecha','fecha ingreso'],concepto:['concepto','detalle','descripcion','asunto'],importe:['importe','monto','importe (ars)'],oficina:['oficina','destino','sector'],estado:['estado'],vencimiento:['vencimiento'],observaciones:['observaciones','obs']};for(let [sheet,rows] of sheets){let start=rows.findIndex(r=>r.filter(x=>String(x).trim()).length>1);if(start<0)continue;let headers=rows[start].map((x,j)=>String(x||'Columna '+(j+1)).trim());for(let r of rows.slice(start+1)){if(!r.some(x=>String(x).trim()))continue;let d={origen:sheet,extra:{},estado:'Pendiente',importe:0};headers.forEach((h,j)=>{let k=Object.keys(aliases).find(k=>aliases[k].includes(norm(h)));let v=String(r[j]??'').trim();if(k&&v)d[k]=v;else if(v)d.extra[h]=v});if(!d.expediente){let str=JSON.stringify([sheet,r]);let hash=2166136261;for(let ch of str)hash=Math.imul(hash^ch.charCodeAt(0),16777619);d.expediente='IMP-'+(hash>>>0).toString(16).padStart(8,'0')}let k=norm(d.expediente);if(seen.has(k)){dupes++;continue}seen.add(k);let amt=String(d.importe);d.importe=Number(amt.includes(',')?amt.replace(/\./g,'').replace(',','.'):amt)||0;data.push(d)}}modal('Importación unificada','<p>'+sheets.length+' hojas · '+data.length+' registros candidatos · '+dupes+' duplicados omitidos.</p><p>Verificá el encabezado detectado y los identificadores antes de confirmar. Columnas adicionales se conservan.</p><pre style="white-space:pre-wrap;max-height:240px;overflow:auto">'+e(JSON.stringify(data.slice(0,3),null,2))+'</pre>',()=>{data.forEach(d=>save('record',d));render();toast(data.length+' registros importados')},'Importar')}catch(err){toast(err.message,true)}};i.click()}
 async function checkUpdate(){return manualPwaUpdate()}
