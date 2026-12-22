@@ -142,3 +142,8 @@ body.dark .sitra-chat-receipt.read{color:#7ed9f0}
 
 /* Calculín: label only responses confirmed by the external provider. */
 .calc-source{display:block;margin-top:8px;color:var(--muted);font-size:.72rem;overflow-wrap:anywhere}
+
+/* Calculín provider quotas, 0.4.13: compact and accessible across screen sizes. */
+.calc-quota{margin:4px 12px;padding:8px 9px;border:1px solid var(--border);border-radius:9px;background:var(--panel);font-size:.73rem;color:var(--muted);line-height:1.4}
+.calc-quota p{margin:0 0 4px}.calc-quota summary{cursor:pointer;font-weight:600}.calc-quota ul{padding-left:18px;margin:4px 0}.calc-quota li+li{margin-top:4px}
+.calc-quota button.link{padding:3px 0;font-size:inherit}

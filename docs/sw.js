@@ -1,4 +1,4 @@
-const VERSION='0.4.12';
+const VERSION='0.4.13';
 const PREFIX='sitra:'+self.registration.scope+':';
 const CACHE=PREFIX+VERSION;
 const ROOT=new URL('./',self.registration.scope);

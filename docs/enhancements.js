@@ -9,18 +9,101 @@ function catalogField(label,id,key,current='',required=false){
 function catalogChoose(id){let s=$('#'+id+'_select'),i=$('#'+id),n=$('#'+id+'_new');i.value=s.value;n.hidden=!!s.value;if(!s.value)i.focus()}
 function catalogNew(id){$('#'+id+'_select').value='';$('#'+id+'_new').hidden=false;let i=$('#'+id);i.value='';i.focus()}
 function catalogCanonical(key,value){let v=String(value||'').trim().replace(/\s+/g,' ');return catalogValues(key).find(x=>norm(x.replace(/\s+/g,' '))===norm(v))||v}
-function assistantSettings(){return '<h2>Calculín · Asistente virtual</h2><p class="muted">Asistencia contextual, recorrido guiado y voz en español. La ayuda local funciona sin internet.</p><div class="integration-card"><label class="switch-line"><input id="calcEnabledCfg" type="checkbox" '+(settings.assistantEnabled!==false?'checked':'')+'><span><b>Habilitar Calculín para los usuarios</b><small>El asistente se mostrará al iniciar sesión.</small></span></label><label class="switch-line"><input id="calcRemoteCfg" type="checkbox" '+(settings.assistantRemote===true?'checked':'')+'><span><b>Permitir consultas a Gemini</b><small>Requiere API gratuita disponible, configuración de la función y autorización de tratamiento. Solo preguntas sobre uso; no enviar datos reales.</small></span></label>'+btn('Guardar configuración','check','saveAssistantSettings()','primary')+'</div>'}
+function assistantSettings(){return '<h2>Calculín · Asistente virtual</h2><p class="muted">Asistencia contextual, recorrido guiado y voz en español. La ayuda local funciona sin internet.</p><div class="integration-card"><label class="switch-line"><input id="calcEnabledCfg" type="checkbox" '+(settings.assistantEnabled!==false?'checked':'')+'><span><b>Habilitar Calculín para los usuarios</b><small>El asistente se mostrará al iniciar sesión.</small></span></label><label class="switch-line"><input id="calcRemoteCfg" type="checkbox" '+(settings.assistantRemote===true?'checked':'')+'><span><b>Permitir consultas externas de Calculín</b><small>Requiere servicios configurados, cuota disponible y autorización de tratamiento. Solo preguntas sobre uso; no enviar datos reales.</small></span></label>'+btn('Guardar configuración','check','saveAssistantSettings()','primary')+'</div>'}
 function saveAssistantSettings(){if(me?.role!=='SuperAdmin')return;let current=list('config')[0]||{},enabled=$('#calcEnabledCfg').checked;let d={...current,assistantEnabled:enabled,assistantRemote:enabled&&$('#calcRemoteCfg').checked};delete d.id;delete d.rev;return saveExplicit('Guardando configuración de Calculín','config',d,'00000000-0000-4000-8000-000000000040')}
 function integrationCard(title,desc,body){return '<section class="integration-card"><h3>'+e(title)+'</h3><p class="muted">'+e(desc)+'</p>'+body+'</section>'}
 function integrationStatus(status){return '<span class="integration-status">'+e(status)+'</span>'}
 function integrations(){if(me?.role!=='SuperAdmin')return go('home');let callback=oauthReturnUrl(), url=C.supabaseUrl||"https://ojlmbdudwobmhyhnqaar.supabase.co", key=C.supabaseKey||'';
- $('#content').innerHTML=heading('Integraciones','Conexiones y configuración segura de servicios')+'<div class="integration-notice">'+icon('shield')+' Las claves privadas se configuran exclusivamente en Supabase. Nunca se guardan secretos en el navegador ni en GitHub.</div><div class="integrations-grid">'+
+ $('#content').innerHTML=heading('Integraciones','Conexiones y configuración segura de servicios')+'<div class="integration-notice">'+icon('shield')+' Las claves privadas de los servicios de Calculín se envían mediante una sesión autenticada al servidor. Nunca se guardan en el navegador ni en GitHub.</div><div class="integrations-grid">'+
  integrationCard('Supabase','Base de datos, autenticación y sincronización.',integrationStatus(cloudConfigured?'Conexión activa':'Sin configurar')+field('Project URL','intUrl',url,'url','oninput="refreshGoogleCallback()"')+field('Clave publicable o anon','intKey',key,'password')+'<div class="actions">'+btn('Verificar conexión','refresh','testSupabaseConfig()')+btn('Guardar y aplicar','check','saveDeviceCloudConfig()','primary')+btn('Generar config.js','download','downloadCloudConfig()')+'</div><p id="intSupabaseResult" class="muted">Guardar y aplicar activa la conexión en este dispositivo. Para todos los dispositivos, publicá el config.js generado en docs/config.js.</p>')+
  integrationCard('Google OAuth','Acceso con Google mediante Supabase Auth.',googleIntegrationMarkup(callback,url))+
  integrationCard('EmailJS · GmailSITRA','Una plantilla general para correos y autenticación.',integrationStatus('Estado de Secrets por verificar')+field('Service ID','intMailService',readEmailRefs().service)+field('Template ID','intMailTemplate',readEmailRefs().template)+'<div class="actions">'+btn('Guardar referencias','check','saveEmailRefs()','primary')+btn('Configuración paso a paso','records','emailJsGuide()')+btn('Copiar parámetros','records','copyEmailSetup()')+'<a class="secondary integration-link" href="https://dashboard.emailjs.com/admin" target="_blank" rel="noopener">Abrir EmailJS</a></div><p class="muted">Las referencias se guardan en este navegador. Las claves privadas se cargan una sola vez en Supabase Secrets.</p>')+
- integrationCard('Calculín · Gemini','IA opcional y memoria personalizada por usuario.',integrationStatus(settings.assistantRemote?'Habilitada en Sistema':'Ayuda local (sin costo)')+field('Nombre del Secret','geminiSecret','GEMINI_API_KEY','text','readonly')+field('Modelo Gemini (referencia local)','geminiModel',geminiModelReference())+'<p class="muted">El servidor usa GEMINI_MODEL y puede utilizar otro modelo. La API Key nunca se guarda en el navegador. La memoria conserva preferencias de trato y temas, no expedientes ni contraseñas.</p><div class="actions">'+btn('Guardar modelo','check','saveGeminiModel()','primary')+btn('Configuración paso a paso','records','geminiGuide()')+'<a class="secondary integration-link" href="https://aistudio.google.com/" target="_blank" rel="noopener">Google AI Studio</a></div>')+
+ calcIntegrationCards()+
  integrationCard('GitHub Pages','Publicación y actualización de la PWA.',integrationStatus('Gestor de patches')+'<p><a href="'+e(oauthSiteUrl())+'" target="_blank" rel="noopener">'+e(oauthSiteUrl())+'</a></p><p class="muted">Repositorio: fmgambino/pwaSITRA · Rama predeterminada dev o main. En GitHub, Settings → Pages → GitHub Actions. Configurá SITRA_GITHUB_BRANCH=dev en Secrets; nunca pegues el token aquí.</p>'+'<p class="muted">Migraciones automáticas: habilitación inicial en GitHub Actions (GUIA_044.md). No requiere copiar SQL en cada actualización.</p>'+''+btn('Ir a actualizaciones','refresh',"go('settings');tab='Actualizaciones';system()"))+
- '<section class="integration-card"><h3>Diagnóstico de servicios</h3><p class="muted">Verifica la presencia de la configuración, no expone los valores ni envía correos.</p>'+btn('Verificar servicios','refresh','verifyIntegrations()','primary')+'<div id="integrationResults" aria-live="polite"></div></section></div>'
+ '<section class="integration-card"><h3>Diagnóstico de servicios</h3><p class="muted">Verifica la presencia de la configuración, no expone los valores ni envía correos.</p>'+btn('Verificar servicios','refresh','verifyIntegrations()','primary')+'<div id="integrationResults" aria-live="polite"></div></section></div>';
+ void refreshCalcIntegrationStatus();
+}
+/* Provider keys are write-only in this interface. Do not persist, echo or log them. */
+const calcProviderInfo={
+ gemini:{name:'Gemini',desc:'Modelo de lenguaje de Google para preguntas de asistencia.',url:'https://aistudio.google.com/apikey',link:'Google AI Studio'},
+ tavily:{name:'Tavily',desc:'Búsqueda de información pública en Internet.',url:'https://app.tavily.com/',link:'Tavily Dashboard'},
+ groq:{name:'Groq',desc:'Proveedor alternativo para consultas de lenguaje.',url:'https://console.groq.com/keys',link:'GroqCloud'},
+ openrouter:{name:'OpenRouter',desc:'Proveedor alternativo mediante modelos disponibles.',url:'https://openrouter.ai/settings/keys',link:'OpenRouter'}
+};
+function calcIntegrationCards(){
+ return Object.entries(calcProviderInfo).map(([provider,meta])=>integrationCard(
+ 'Calculín · '+meta.name,meta.desc,
+ '<p class="integration-status" id="provider-state-'+provider+'" role="status">Estado sin consultar</p>'+
+ '<label class="field">Nueva API Key (no se muestra la guardada)<input id="provider-key-'+provider+'" aria-label="Nueva clave de '+e(meta.name)+'" maxlength="2000" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>'+
+ '<label class="switch-line"><input id="provider-free-'+provider+'" type="checkbox"><span>Confirmo que la cuenta utiliza el plan gratuito, sin facturación habilitada.</span></label>'+
+ '<div class="actions">'+btn('Guardar clave','check',"configureCalcProvider('"+provider+"')",'primary')+
+ '<a class="secondary integration-link" href="'+meta.url+'" target="_blank" rel="noopener noreferrer">'+e(meta.link)+'</a></div>'+
+ '<p id="provider-result-'+provider+'" class="muted" role="status">La clave se envía por conexión segura al servidor autorizado; no se guarda ni se recupera desde este dispositivo.</p>'+
+ '<small class="muted">Revisá el plan y los límites en la cuenta del proveedor. No habilites servicios pagos sin autorización.</small>'
+ )).join('')+'<section class="integration-card"><h3>Cuotas y disponibilidad de Calculín</h3><p class="muted">Se muestran los límites y estados informados por el servidor; la cuenta del proveedor puede tener otros límites.</p>'+btn('Actualizar estado de IA','refresh','refreshCalcIntegrationStatus()')+'<div id="provider-overview" role="status">Estado sin consultar</div></section>';
+}
+function calcIntegrationSession(){return me?.role==='SuperAdmin'&&!accountPending&&cloudConnected&&sb&&navigator.onLine!==false}
+let calcAdminSequence=0,calcAdminSaving=false;
+async function refreshCalcIntegrationStatus(){
+ const overview=$('#provider-overview'),actor=me?.id,client=sb;
+ if(!overview)return;
+ const seq=++calcAdminSequence;
+ const current=()=>seq===calcAdminSequence&&me?.id===actor&&me?.role==='SuperAdmin'&&sb===client&&$('#provider-overview')===overview;
+ if(!calcIntegrationSession()){overview.textContent='Se necesita una sesión activa en Supabase.';return}
+ overview.textContent='Consultando disponibilidad…';
+ try{
+  const {data,error}=await client.functions.invoke('calculin',{body:{action:'admin_status'}});
+  if(!current())return;
+  if(error||!data?.ok)throw Error('status');
+  const quota=data.quota;
+  if(!quota||typeof quota!=='object')throw Error('status');
+  overview.textContent=calcQuotaLine(quota);
+  for(const id of Object.keys(calcProviderInfo)){
+   const node=$('#provider-state-'+id),p=Array.isArray(quota.providers)?quota.providers.find(x=>x?.id===id):null;
+   const meta=Array.isArray(data.integrations)?data.integrations.find(x=>x?.id===id):null;
+   const origin=meta?.source==='vault'?'Clave guardada en servidor':meta?.source==='environment'?'Configuración del servidor':'';
+   if(node)node.textContent=(p?calcProviderLine(p):meta?.configured===true?'Configurado':meta?.configured===false?'Sin configurar':'Estado sin confirmar')+(origin?' · '+origin:'');
+  }
+ }catch{
+  if(!current())return;
+  overview.textContent='No se pudo verificar la disponibilidad de IA. Intentá nuevamente.';
+  for(const id of Object.keys(calcProviderInfo)){const node=$('#provider-state-'+id);if(node)node.textContent='Estado sin confirmar'}
+ }
+}
+async function configureCalcProvider(provider){
+ if(!Object.hasOwn(calcProviderInfo,provider))return;
+ const input=$('#provider-key-'+provider),confirmFree=$('#provider-free-'+provider),status=$('#provider-result-'+provider);
+ let secret=input?.value.trim()||'';
+ if(input)input.value=''; // Clear before any validation, await or error.
+ const confirmed=confirmFree?.checked===true;if(confirmFree)confirmFree.checked=false;
+ if(!status)return;
+ if(!calcIntegrationSession()){status.textContent='Iniciá sesión como SuperAdmin con conexión a Supabase.';return}
+ if(calcAdminSaving){status.textContent='Esperá a que termine el guardado anterior. La clave no se guardó.';return}
+ if(!confirmed){status.textContent='Confirmá que la cuenta corresponde al plan gratuito e ingresá nuevamente la clave.';return}
+ if(!secret||secret.length>2000){status.textContent='Ingresá una clave válida y volvé a pulsar Guardar.';return}
+ const actor=me.id,client=sb;
+ const current=()=>me?.id===actor&&me?.role==='SuperAdmin'&&sb===client&&$('#provider-result-'+provider)===status;
+ calcAdminSaving=true;status.textContent='Guardando clave en el servidor…';
+ try{
+  const saved=await runSaveProcess('Guardando clave de '+calcProviderInfo[provider].name,async p=>{
+   p.step(35,'Enviando configuración al servidor');
+   let response;
+   try{
+    const pending=client.functions.invoke('calculin',{body:{action:'configure',provider,key:secret,freeTierConfirmed:true}});
+    secret='';
+    response=await pending;
+   }catch{throw Error('No se confirmó el guardado. Volvé a ingresar la clave si querés reintentar.')}
+   if(response.error||!response.data?.ok)throw Error('No se confirmó el guardado. Revisá la clave y la configuración del servidor.');
+   return {message:'Clave guardada en el servidor. Verificá el estado del proveedor.'};
+  });
+  if(!current())return;
+  if(!saved){status.textContent='No se confirmó el guardado. Revisá la clave y volvé a intentar.';return}
+  status.textContent='Clave guardada. Consultando disponibilidad…';
+  await refreshCalcIntegrationStatus();
+  if(current())status.textContent='Clave guardada en el servidor. Revisá el estado para comprobar disponibilidad.';
+ }catch{
+  if(current())status.textContent='No se confirmó el guardado. Volvé a ingresar la clave si querés reintentar.';
+ }finally{secret='';calcAdminSaving=false}
 }
 function validatedCloudInputs(){return validatePublicConnection($('#intUrl').value,$('#intKey').value)}
 async function testSupabaseConfig(){let out=$('#intSupabaseResult');try{let {u,k}=validatedCloudInputs();out.textContent='Verificando…';let r=await fetch(u+'/auth/v1/settings',{headers:{apikey:k}});if(!r.ok)throw Error('HTTP '+r.status);let j=await r.json();out.textContent='Supabase respondió correctamente. Google OAuth: '+(j.external?.google?'habilitado':'no confirmado o deshabilitado')+'.';let gs=$('#intGoogleStatus');if(gs)gs.textContent=j.external?.google?'Google está habilitado según Supabase (falta probar el ingreso).':'Google no está habilitado o no se pudo confirmar.';refreshGoogleCallback()}catch(err){out.textContent=err.message}}

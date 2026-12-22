@@ -7,7 +7,7 @@ const HELP={
  user:{title:'Mi perfil',text:'Editá información profesional, foto de perfil y contraseña cuando Supabase está configurado.',steps:[['#content','Mi perfil permite actualizar datos y fotografía. La contraseña real depende de Supabase.']]},
  bell:{title:'Notificaciones',text:'Consultá la bandeja, creá mensajes y administrá según permisos. La copia por correo usa EmailJS cuando su servicio está configurado.',steps:[['#content','La bandeja reúne mensajes generales y dirigidos. Los iconos permiten gestionar notificaciones.']]},
  settings:{title:'Sistema',text:'SuperAdmin: detalles, zona horaria Argentina, respaldo, actualizaciones y Calculín. Adjuntá un patch ZIP para validarlo y publicarlo con GitHub configurado.',steps:[['#content .tabs','Estas pestañas organizan los detalles, la zona horaria, el respaldo, las actualizaciones y la configuración de Calculín.']]},
- integrations:{title:'Integraciones',text:'SuperAdmin: verificá Supabase, generá config.js, copiá redirect de Google, configurá EmailJS y Gemini mediante Secrets y verificá servicios. Nunca pegues claves privadas en GitHub.',steps:[['#content','Integraciones permite verificar, copiar parámetros y generar la configuración pública; los secretos permanecen en Supabase.']]},
+ integrations:{title:'Integraciones',text:'SuperAdmin: verificá Supabase, generá config.js, copiá redirect de Google, configurá EmailJS mediante Secrets y los proveedores de Calculín mediante el formulario seguro, y verificá servicios. Nunca pegues claves privadas en GitHub.',steps:[['#content','Integraciones permite verificar, copiar parámetros y generar la configuración pública; los secretos permanecen en Supabase.']]},
  audit:{title:'Auditoría',text:'Revisá fecha, usuario, acción, módulo y detalle. Buscá y exportá los eventos visibles. La auditoría registra las operaciones admitidas; no es un reemplazo de registros oficiales.',steps:[['#content','Auditoría muestra eventos en español y horario de Tucumán. Podés buscar y exportar.']]}
 };
 const faceSVG='<svg class="book-face" viewBox="0 0 100 100" aria-hidden="true"><ellipse cx="50" cy="92" rx="30" ry="5" fill="#052f5730"/><path d="M25 20Q44 11 76 18L79 77Q57 85 26 79Z" fill="#f5c64b" stroke="#6c4d14" stroke-width="2"/><path d="M20 13Q15 13 15 24V76Q17 87 29 82L32 16Z" fill="#0d4e78"/><path d="M29 18Q49 10 77 18V76Q48 68 29 81Z" fill="#187fae" stroke="#075d91" stroke-width="2"/><path d="M31 22Q49 18 73 22" fill="none" stroke="#77cbe1" stroke-width="3" stroke-linecap="round"/><path d="M31 80L75 75V81L31 87Z" fill="#fff3cb"/><circle class="eye-frame" cx="43" cy="43" r="13" fill="#f3f9fc" stroke="#233b51" stroke-width="4"/><circle class="eye-frame" cx="69" cy="43" r="13" fill="#f3f9fc" stroke="#233b51" stroke-width="4"/><path d="M56 43h1M29 43h-8M82 43h5" stroke="#233b51" stroke-width="4" stroke-linecap="round"/><g class="book-eyes"><circle cx="44" cy="43" r="4" fill="#15374f"/><circle cx="68" cy="43" r="4" fill="#15374f"/></g><g class="sleep-eyes"><path d="M39 44h9M64 44h9" stroke="#15374f" stroke-width="3" stroke-linecap="round"/></g><path class="book-smile" d="M47 62q9 12 18 0" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/><path class="book-grump" d="M47 67q9-8 18 0M35 30l12 4M65 34l12-4" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/><path class="book-bored" d="M47 64h17" stroke="#fff" stroke-width="3" stroke-linecap="round"/><circle class="book-wow" cx="56" cy="65" r="5" fill="#fff"/><path d="M37 88l-4 6M68 87l4 7" stroke="#075d91" stroke-width="4" stroke-linecap="round"/></svg>';
@@ -46,17 +46,83 @@ function calcMemoryReply(q){
  if(/^(?:prefiero|quiero) respuestas (?:cortas|breves|largas|detalladas)[!. ]*$/.test(n)){const detail=/largas|detalladas/.test(n)?'detallada':'breve';rememberCalcPrefs({detail});return 'Guardé tu preferencia por respuestas '+(detail==='breve'?'breves.':'detalladas.')}
  return null;
 }
+/* Quota is ephemeral, scoped to the current session. Values are only those
+   confirmed by the server; unknown provider limits are never invented. */
+const calcProviderNames={gemini:'Gemini',groq:'Groq',openrouter:'OpenRouter',tavily:'Tavily'};
+const calcProviderStates={available:'Disponible',ready:'Disponible',configured:'Configurado',active:'Disponible',ok:'Disponible',quota:'Cuota agotada',exhausted:'Cuota agotada',rate_limited:'Límite temporal',cooldown:'En espera',unavailable:'No disponible',unconfigured:'Sin configurar',not_configured:'Sin configurar',missing:'Sin configurar',disabled:'Deshabilitado',error:'Error del servicio',invalid_key:'Clave no válida',unknown:'Sin confirmar'};
+let calcQuota=null,calcQuotaAt=0,calcQuotaPending=false,calcQuotaSeq=0,calcQuotaFailed=false;
+function calcQuotaNumber(value){return Number.isFinite(value)&&value>=0?Math.floor(value).toLocaleString('es-AR'):'Sin confirmar'}
+function calcQuotaDate(value){
+ if(typeof value!=='string'||!value.trim())return '';
+ const t=new Date(value);if(!Number.isFinite(t.getTime()))return '';
+ return t.toLocaleString('es-AR',{timeZone:'America/Argentina/Tucuman',dateStyle:'short',timeStyle:'short'})+' (Argentina)';
+}
+function calcQuotaLine(q){
+ if(!q||typeof q!=='object')return 'Cuota diaria sin confirmar';
+ const state=q.enabled===false?'IA externa deshabilitada · ':q.available===false?'IA externa en pausa · ':q.available===true?'IA externa disponible · ':'';
+ const when=calcQuotaDate(q.resumeAt)||calcQuotaDate(q.resetAt);
+ return state+'Consultas restantes: '+calcQuotaNumber(q.remainingRequests)+' · Tokens restantes: '+calcQuotaNumber(q.remainingTokens)+(when&&q.enabled!==false?' · '+(q.available===false&&calcQuotaDate(q.resumeAt)?'Reintentar desde: ':'Reinicio informado: ')+when:'');
+}
+function calcProviderLine(p){
+ if(!p||typeof p!=='object')return 'Estado sin confirmar';
+ const state=Object.hasOwn(calcProviderStates,p.state)?calcProviderStates[p.state]:p.configured===false?'Sin configurar':'Estado sin confirmar';
+ const windowLabel=w=>w==='day'?' / día':w==='minute'?' / minuto':'';
+ const r=calcQuotaDate(p.requestsResetAt),t=calcQuotaDate(p.tokensResetAt),resume=calcQuotaDate(p.resumeAt),common=calcQuotaDate(p.resetAt);
+ return state+' · Consultas'+windowLabel(p.requestWindow)+': '+calcQuotaNumber(p.remainingRequests)+' · Tokens'+windowLabel(p.tokenWindow)+': '+calcQuotaNumber(p.remainingTokens)+(r?' · Reinicio de consultas: '+r:'')+(t?' · Reinicio de tokens: '+t:'')+(!r&&!t&&common?' · Reinicio: '+common:'')+(resume?' · Reintentar desde: '+resume:'');
+}
+function calcQuotaMarkup(){
+ if(!calcQuota)return '<p role="status">'+(calcQuotaFailed?'Cuotas sin confirmar. La ayuda local sigue disponible.':'Consultando cuota diaria…')+'</p>';
+ const lines=Array.isArray(calcQuota.providers)?calcQuota.providers.filter(p=>p&&Object.hasOwn(calcProviderNames,p.id)).map(p=>'<li><b>'+calcProviderNames[p.id]+'</b>: '+e(calcProviderLine(p))+'</li>'):[];
+ return '<p role="status">'+e(calcQuotaLine(calcQuota))+'</p>'+(calcQuotaFailed?'<p>Último estado confirmado; no se pudo actualizar.</p>':'')+(calcQuota.available===false?'<small>Las consultas externas de IA están pausadas. Ayuda local, recorrido y calculadora siguen funcionando. El clima se consulta aparte si está disponible.</small>':'')+
+ (lines.length?'<details'+(document.querySelector('.calc-quota details')?.open?' open':'')+'><summary>Estado por proveedor</summary><ul>'+lines.join('')+'</ul></details>':'');
+}
+function paintCalcQuota(){const node=document.querySelector('#calcQuotaContent');if(node)node.innerHTML=calcQuotaMarkup()}
+function clearCalcQuota(){calcQuota=null;calcQuotaAt=0;calcQuotaPending=false;calcQuotaFailed=false;calcQuotaSeq++}
+function acceptCalcQuota(q,account,epoch){
+ if(account!==currentToolUser()||epoch!==calcEpoch||!q||typeof q!=='object')return false;
+ calcQuota=q;calcQuotaAt=Date.now();calcQuotaFailed=false;calcQuotaSeq++;calcQuotaPending=false;paintCalcQuota();return true;
+}
+async function refreshCalcQuota(force=false){
+ if(!settings.assistantRemote||!cloudConfigured||!currentToolUser())return;
+ const account=currentToolUser(),epoch=calcEpoch,client=sb;
+ if(!client||!cloudConnected||navigator.onLine===false){calcQuotaFailed=true;calcQuotaAt=0;paintCalcQuota();return}
+ if(calcQuotaPending||(!force&&Date.now()-calcQuotaAt<60000))return;
+ const seq=++calcQuotaSeq;calcQuotaPending=true;calcQuotaAt=Date.now();
+ const current=()=>seq===calcQuotaSeq&&epoch===calcEpoch&&account===currentToolUser()&&sb===client;
+ try{
+  const {data,error}=await client.functions.invoke('calculin',{body:{action:'status'}});
+  if(!current())return;
+  if(error||!data?.ok||!data.quota||typeof data.quota!=='object')throw Error('status');
+  acceptCalcQuota(data.quota,account,epoch);
+ }catch{
+  if(!current())return;
+  calcQuotaFailed=true;paintCalcQuota()
+ }finally{if(current())calcQuotaPending=false}
+}
+function weatherCalcQuery(q){
+ const n=norm(q);
+ return /\b(clima|temperatura|pronostico|lluvia|llovera?|llueve|lloviendo|lluvias|sensacion termica)\b/.test(n)&&!/(clima laboral|temperatura (?:del? |de la )?(?:pc|computadora|procesador|cpu|gpu))/.test(n);
+}
+async function calcQuotaBlocked(q){
+ if(calcQuota?.enabled!==false&&weatherCalcQuery(q))return false;
+ if(calcQuota?.available!==false&&calcQuota?.enabled!==false)return false;
+ // An existing pause is enforced until confirmed otherwise. Once the
+ // server's retry date passes, refresh before allowing another request.
+ const resume=Date.parse(calcQuota.resumeAt||calcQuota.resetAt||'');
+ if((Number.isFinite(resume)&&resume<=Date.now())||Date.now()-calcQuotaAt>=60000)await refreshCalcQuota(true);
+ return calcQuota?.enabled===false||calcQuota?.available===false;
+}
 function toolsHost(){return document.querySelector('#sitraFloatingTools')}
 function mountTools(){
  if(!document.createElement||!document.body)return;
  let host=toolsHost(),u=currentToolUser();
- if(!u){if(host)host.remove();stopTour();toolsEnabled=null;if(toolAccount)calcEpoch++;toolAccount='';chatBusy=false;calcPrefs={};chatMessages=[];chatOpen=false;calcOpen=false;chatWelcome=false;return}
- if(toolAccount!==u){if(host){host.remove();host=null}toolAccount=u;calcEpoch++;chatBusy=false;calcPrefs=loadCalcPrefs(u);voiceEnabled=calcPrefs.voice;voiceName=calcPrefs.voiceName;chatMessages=[];chatOpen=false;chatWelcome=false;allowRemote=false;calcOpen=false;tourIndex=-1;calcExpr='';calcResult='0';calcError=''}
+ if(!u){clearCalcQuota();if(host)host.remove();stopTour();toolsEnabled=null;if(toolAccount)calcEpoch++;toolAccount='';chatBusy=false;calcPrefs={};chatMessages=[];chatOpen=false;calcOpen=false;chatWelcome=false;return}
+ if(toolAccount!==u){clearCalcQuota();if(host){host.remove();host=null}toolAccount=u;calcEpoch++;chatBusy=false;calcPrefs=loadCalcPrefs(u);voiceEnabled=calcPrefs.voice;voiceName=calcPrefs.voiceName;chatMessages=[];chatOpen=false;chatWelcome=false;allowRemote=false;calcOpen=false;tourIndex=-1;calcExpr='';calcResult='0';calcError=''}
  let fresh=!host;if(!host){host=document.createElement('div');host.id='sitraFloatingTools';document.body.appendChild(host)}
  let enabled=settings.assistantEnabled!==false;
  let changed=toolsEnabled!==enabled;toolsEnabled=enabled;if(!enabled){chatOpen=false;stopTour()}
- if(enabled&&!chatWelcome){chatWelcome=true;let name=calcCallName();chatMessages.push({who:'assistant',text:(name?'¡Hola, '+name+'!':'¡Hola!')+(calcPrefs.tone==='usted'?' Soy Calculín, el asistente de SITRA. ¿En qué puedo ayudarle?':' Soy Calculín, tu asistente de SITRA. ¿En qué te ayudo?')});setTimeout(()=>{if(currentToolUser()!==u||settings.assistantEnabled===false)return;let dialog=document.querySelector('#install-dialog');if(dialog?.open){dialog.addEventListener('close',()=>{if(currentToolUser()===u&&settings.assistantEnabled!==false){chatOpen=true;paintTools()}},{once:true})}else{chatOpen=true;paintTools()}},1500)}
- if(fresh||changed)paintTools()
+ if(enabled&&!chatWelcome){chatWelcome=true;let name=calcCallName();chatMessages.push({who:'assistant',text:(name?'¡Hola, '+name+'!':'¡Hola!')+(calcPrefs.tone==='usted'?' Soy Calculín, el asistente de SITRA. ¿En qué puedo ayudarle?':' Soy Calculín, tu asistente de SITRA. ¿En qué te ayudo?')});setTimeout(()=>{if(currentToolUser()!==u||settings.assistantEnabled===false)return;let dialog=document.querySelector('#install-dialog');if(dialog?.open){dialog.addEventListener('close',()=>{if(currentToolUser()===u&&settings.assistantEnabled!==false){chatOpen=true;paintTools();void refreshCalcQuota(true)}},{once:true})}else{chatOpen=true;paintTools();void refreshCalcQuota(true)}},1500)}
+ if(fresh||changed)paintTools();if(chatOpen)void refreshCalcQuota()
 }
 function paintTools(){
  let host=toolsHost();if(!host)return;
@@ -65,12 +131,13 @@ function paintTools(){
  (chatOpen&&enabled?chatMarkup():'')+(calcOpen?calcMarkup():'');
  let messages=document.querySelector('#chatMessages');if(messages)messages.scrollTop=messages.scrollHeight
 }
-function toggleChat(){if(settings.assistantEnabled===false)return;chatOpen=!chatOpen;if(chatOpen){calcOpen=false;chatMood='happy'}else{stopTour();chatMood='sleepy'}paintTools()}
+function toggleChat(){if(settings.assistantEnabled===false)return;chatOpen=!chatOpen;if(chatOpen){calcOpen=false;chatMood='happy'}else{stopTour();chatMood='sleepy'}paintTools();if(chatOpen)void refreshCalcQuota(true)}
 function toggleCalculator(){calcOpen=!calcOpen;if(calcOpen){chatOpen=false;stopTour()}paintTools();if(calcOpen&&window.matchMedia?.("(pointer: fine)").matches)focusCalculatorInput()}
 function setMood(m){chatMood=m;if(moodTimer)clearTimeout(moodTimer);if(['happy','bored','fun'].includes(m))moodTimer=setTimeout(()=>{if(chatOpen&&!chatBusy&&tourIndex<0)setMood(m==='bored'?'sleepy':'bored')},45000);let avatar=document.querySelector('.chat-avatar'),fab=document.querySelector('.assistant-fab');for(let x of [avatar,fab])if(x){x.className=x.className.replace(/mood-\w+/g,'')+' mood-'+m}}
 function chatMarkup(){let remote=settings.assistantRemote&&cloudConfigured;return '<section class="floating-panel chat-panel" aria-label="Calculín"><header class="float-header"><div class="chat-avatar mood-'+chatMood+'">'+faceSVG+'</div><div><b>Calculín</b><small>Asistente de SITRA · '+(remote?'IA opcional':'ayuda local')+'</small></div><button class="iconbtn" onclick="toggleChat()" aria-label="Cerrar chat">✕</button></header><div class="chat-messages" id="chatMessages" role="log" aria-live="polite">'+chatMessages.map(m=>'<div class="chat-bubble '+m.who+'">'+e(m.text)+(m.source?'<small class="calc-source">'+e(m.source)+'</small>':'')+'</div>').join('')+'</div>'+ (tourIndex>=0?'<div class="tour-controls"><b>Recorrido '+(tourIndex+1)+' / '+tourSteps.length+'</b><div><button onclick="tourMove(-1)" '+(tourIndex===0?'disabled':'')+'>Anterior</button><button class="primary" onclick="tourMove(1)">'+(tourIndex===tourSteps.length-1?'Finalizar':'Siguiente')+'</button><button onclick="stopTour();paintTools()">Salir</button></div></div>':'<div class="chat-suggestions"><button onclick="startTour()">Recorrido guiado</button><button onclick="quickHelp(\'registros\')">Crear registro</button><button onclick="quickHelp(\'exportar\')">Exportar</button></div>')+
  '<div class="voice-row"><label><input type="checkbox" '+(voiceEnabled?'checked':'')+' onchange="rememberCalcPrefs({voice:this.checked});if(!voiceEnabled)window.speechSynthesis?.cancel()"> Voz</label><button class="link" onclick="testVoice()">Probar voz</button></div>'+voiceSelector()+''+
  (remote?'<label class="remote-opt"><input type="checkbox" '+(allowRemote?'checked':'')+' onchange="allowRemote=this.checked"> Consultar IA externa si la ayuda local no alcanza. No incluí datos personales ni expedientes.</label>':'')+
+ (remote?'<section class="calc-quota"><div id="calcQuotaContent">'+calcQuotaMarkup()+'</div><button type="button" class="link" onclick="refreshCalcQuota(true)">Actualizar cuota</button></section>':'')+
  '<small class="remote-opt">Memoria local: probá «Decime Fer», «Tratame de usted» o «Borrá mi apodo».</small>'+
  '<form class="chat-compose" onsubmit="handleChat(event)"><input id="chatQuestion" maxlength="500" placeholder="Preguntame sobre SITRA…" autocomplete="off"><button class="primary" type="submit" '+(chatBusy?'disabled':'')+' aria-label="Enviar">➤</button></form></section>'}
 function pushChat(who,text,source=''){chatMessages.push({who,text:String(text).slice(0,2400),source});if(chatMessages.length>60)chatMessages.shift();paintTools()}
@@ -82,7 +149,7 @@ function localHelp(q){
  if(/calcul|descuento|impuesto|iva/.test(n))return 'Tocá el botón flotante de calculadora. Escribí una operación o importe; Descuento % resta un porcentaje e Impuesto % lo suma. No determina obligaciones fiscales.';
  if(/export|csv|pdf|excel|import|buscar|filtro|eliminar|nuevo registro|expediente|oficina|observacion|hoja/.test(n))return allowed('records')?HELP.records.text:'Tu rol no permite acceder al módulo Registros.';
  if(/actualiz|patch|respaldo|sistema/.test(n)&&allowed('settings'))return HELP.settings.text;
- if(/emailjs|supabase|oauth|integracion|gemini/.test(n)&&allowed('integrations'))return HELP.integrations.text;
+ if(/emailjs|supabase|oauth|integracion|gemini|tavily|groq|openrouter/.test(n)&&allowed('integrations'))return HELP.integrations.text;
  for(let [k,v] of Object.entries(HELP))if(allowed(k)&&(n.includes(norm(v.title))||n===k))return v.text;
  if(/hola|buen dia|buenas|gracias/.test(n)){const name=calcCallName();return (name?'¡Un gusto, '+name+'!':'¡Un gusto!')+(calcPrefs.tone==='usted'?' Puede consultarme sobre registros, exportación o calculadora.':' Preguntame por registros, exportación, calculadora o el recorrido guiado.')}
  return null
@@ -95,15 +162,21 @@ class CalcRemoteIssue extends Error{
 async function askCalcRemote(q){
  if(!sb||!cloudConnected||typeof navigator!=='undefined'&&navigator.onLine===false)throw new CalcRemoteIssue('offline');
  if(/@|\b\d{6,}\b|\b\d{2}-\d{8}-\d\b|https?:\/\//i.test(q))throw new CalcRemoteIssue('sensitive');
- const {data,error}=await sb.functions.invoke('calculin',{body:{question:q,tone:calcPrefs.tone,detail:calcPrefs.detail}});
+ const account=currentToolUser(),epoch=calcEpoch,client=sb;
+ const {data,error}=await client.functions.invoke('calculin',{body:{question:q,tone:calcPrefs.tone,detail:calcPrefs.detail}});
+ if(client!==sb||account!==currentToolUser()||epoch!==calcEpoch)throw new CalcRemoteIssue('session');
+ const hadQuota=acceptCalcQuota(data?.quota,account,epoch);
  if(error||!data?.ok){
   let body=data,status=error?.context?.status;
   if(error?.context?.json)try{body=await error.context.json()}catch{}
+  if(!hadQuota&&!acceptCalcQuota(body?.quota,account,epoch))void refreshCalcQuota(true);
   throw new CalcRemoteIssue(body?.code||({404:'undeployed',401:'session',403:'session',429:'limit',503:'config'})[status]||'network');
  }
+ if(!hadQuota)void refreshCalcQuota(true);
  if(typeof data.answer!=='string'||!data.answer.trim())throw new CalcRemoteIssue('empty');
- const model=typeof data.model==='string'&&/^gemini-[a-z0-9.-]+$/.test(data.model)?data.model:'';
- const source=data.source==='Open-Meteo'?'Internet · Open-Meteo':data.source==='Tavily + Gemini'&&model?'Internet · '+model+' + Tavily':data.source==='Tavily'?'Internet · Tavily':model?'IA externa · '+model:'';
+ const model=typeof data.model==='string'&&/^[a-z0-9_./:-]{1,100}$/i.test(data.model)?data.model:'';
+ const provider=Object.hasOwn(calcProviderNames,data.provider)?calcProviderNames[data.provider]:'';
+ const source=data.source==='Open-Meteo'?'Internet · Open-Meteo':data.source==='Tavily'?'Internet · Tavily':typeof data.source==='string'&&/^Tavily \+ (Gemini|Groq|OpenRouter)$/.test(data.source)?'Internet · '+(model||data.source.slice(9))+' + Tavily':model?'IA externa · '+model:provider?'IA externa · '+provider:'';
  return {answer:data.answer.slice(0,2400),source}
 }
 const calcErrorText={
@@ -111,14 +184,14 @@ const calcErrorText={
  offline:'No tengo conexión con Supabase.',
  session:'No se pudo validar tu sesión para usar Calculín.',
  sensitive:'No envié esa consulta: contiene un enlace o un dato que puede ser privado.',
- quota:'Gemini alcanzó su cuota. Esperá antes de intentar nuevamente.',
+ quota:'Los proveedores disponibles alcanzaron su cuota. Revisá el estado antes de intentar nuevamente.',
  limit:'La IA externa está deshabilitada para SITRA o alcanzó el límite diario.',
- config:'Falta configurar el modelo o la clave de Gemini en Supabase.',
- model:'El modelo de Gemini configurado no está disponible para esta cuenta.',
- key:'Gemini no aceptó la clave o el proyecto no tiene acceso.',
+ config:'No hay un proveedor externo configurado y disponible.',
+ model:'El modelo externo configurado no está disponible para esta cuenta.',
+ key:'El proveedor no aceptó la clave o el proyecto no tiene acceso.',
  network:'No pude comunicarme con el servicio de IA.',
- empty:'Gemini no devolvió texto para esta consulta.',
- provider:'Gemini no respondió correctamente.'
+ empty:'El proveedor no devolvió texto para esta consulta.',
+ provider:'No se pudo obtener respuesta de los proveedores externos.'
 };
 async function handleQuestion(q){
  if(chatBusy||settings.assistantEnabled===false)return;
@@ -127,7 +200,7 @@ async function handleQuestion(q){
  let answer=calcMemoryReply(q)||localHelp(q),source='';
  if(!answer&&allowRemote&&settings.assistantRemote){
   chatBusy=true;setMood('thinking');paintTools();
-  try{const remote=await askCalcRemote(q);answer=remote.answer;source=remote.source}
+  try{if(await calcQuotaBlocked(q)){answer='La IA externa está en pausa. '+calcQuotaLine(calcQuota)+'. La ayuda local sigue disponible.'}else if(account===currentToolUser()&&epoch===calcEpoch){const remote=await askCalcRemote(q);answer=remote.answer;source=remote.source}}
   catch(err){answer=(calcErrorText[err.calcCode]||calcErrorText.network)+' La ayuda local sigue disponible.'}
   finally{if(epoch===calcEpoch&&account===currentToolUser())chatBusy=false}
  }
