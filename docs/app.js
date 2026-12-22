@@ -14,9 +14,51 @@ function toast(t,err=false){if(window.Swal)return Swal.fire({toast:true,position
 function modal(title,html,cb,ok='Aceptar'){let d=$('#modal');$('#modalTitle').textContent=title;$('#modalBody').innerHTML=html;$('#modalOK').textContent=ok;d.onclose=()=>{if(d.returnValue==='ok'&&cb)cb()};d.showModal()}
 function ask(title,msg,cb){if(window.Swal)Swal.fire({title,text:msg,icon:'warning',showCancelButton:true,confirmButtonText:'Confirmar',cancelButtonText:'Cancelar'}).then(r=>{if(r.isConfirmed)cb()});else modal(title,'<p>'+e(msg)+'</p>',cb,'Confirmar')}
 function showLegal(k){modal({terms:'Términos y condiciones',privacy:'Política de privacidad',cookies:'Política de cookies'}[k],'<p style="line-height:1.7">'+e(legal[k])+'</p>')}
-function persist(){try{localStorage.setItem(leaseKey+':data:'+key,JSON.stringify(db))}catch{toast('Almacenamiento local lleno',true)}}
+function persist(){try{localStorage.setItem(leaseKey+':data:'+key,JSON.stringify(db));return true}catch{toast('Almacenamiento local lleno',true);return false}}
 function load(){try{db=JSON.parse(localStorage.getItem(leaseKey+':data:'+key))||{items:{},queue:[],conflicts:[]}}catch{db={items:{},queue:[],conflicts:[]}}if(!cloudConfigured)db.queue=[]}
-function save(kind,data,id=uid(),deleted=false,noLog=false){if(cloudConfigured&&(!offlineLease||offlineLease.expires<Date.now())&&!cloudConnected){toast('La sesión offline venció. Conectate a Internet.',true);return null}let old=db.items[id],pending=db.queue.find(x=>x.id===id),r={id,kind,data,deleted,rev:old?.rev||0,base_rev:pending?.base_rev??old?.rev??0,op:uid(),updated:now()};db.queue=db.queue.filter(x=>x.id!==id);if(cloudConfigured)db.queue.push(r);else{r.rev=(old?.rev||0)+1;r.base_rev=r.rev}db.items[id]=r;persist();if(!noLog&&kind!=='audit')log(deleted?'Eliminar':old?'Editar':'Crear',kind,id);sync();return id}
+const explicitSaveReceipts=new Map();
+function settleExplicitSave(op,status,reason=''){const receipt=explicitSaveReceipts.get(op);if(receipt){receipt.status=status;receipt.reason=reason}}
+function save(kind,data,id=uid(),deleted=false,noLog=false,receipt=null){
+ if(cloudConfigured&&(!offlineLease||offlineLease.expires<Date.now())&&!cloudConnected){if(receipt)receipt.reason='La sesión offline venció. Conectate a Internet.';else toast('La sesión offline venció. Conectate a Internet.',true);return null}
+ const old=db.items[id],oldQueue=db.queue,pending=oldQueue.find(x=>x.id===id),r={id,kind,data,deleted,rev:old?.rev||0,base_rev:pending?.base_rev??old?.rev??0,op:uid(),updated:now()};
+ db.queue=oldQueue.filter(x=>x.id!==id);if(cloudConfigured)db.queue.push(r);else{r.rev=(old?.rev||0)+1;r.base_rev=r.rev}db.items[id]=r;
+ if(!persist()){db.queue=oldQueue;if(old)db.items[id]=old;else delete db.items[id];if(receipt)receipt.reason='No se pudo escribir en el almacenamiento de este dispositivo.';return null}
+ if(receipt){receipt.op=r.op;receipt.status=cloudConfigured?'pending':'local';if(cloudConfigured)explicitSaveReceipts.set(r.op,receipt)}
+ if(!noLog&&kind!=='audit')log(deleted?'Eliminar':old?'Editar':'Crear',kind,id);sync();return id
+}
+// Explicit user saves only. Background saves, automatic sync and chat never open progress.
+async function runSaveProcess(title,work){
+ const p=processPopup(title);if(!p)return false;
+ try{p.step(10,'Validando los cambios');const result=await work(p);p.finish(result.message,result.kind||'ok',result.after);return result.kind!=='error'}
+ catch(err){p.finish(String(err?.message||'No se pudo completar el guardado.'),'error');return false}
+}
+function saveValidationError(message){return runSaveProcess('Guardando cambios',()=>{throw Error(message)})}
+async function saveExplicitRows(title,rows,extra=''){
+ const owner=me?.id;
+ return runSaveProcess(title,async p=>{
+  if(!owner||me?.id!==owner||accountPending)throw Error('Iniciá sesión para guardar los cambios.');
+  p.step(30,'Guardando los cambios en este dispositivo');
+  const receipts=rows.map(r=>{const receipt={status:'error'};save(r.kind,r.data,r.id,false,false,receipt);return receipt});
+  try{
+   if(cloudConfigured&&receipts.some(r=>r.status==='pending')){
+    p.step(60,'Esperando confirmación de Supabase');
+    const limit=Date.now()+15000;
+    while(receipts.some(r=>r.status==='pending')&&me?.id===owner&&navigator.onLine&&sb&&(syncing||cloudConnected)&&Date.now()<limit)await processDelay(150);
+   }
+   const counts={synced:0,local:0,pending:0,error:0,conflict:0};
+   for(const r of receipts)counts[r.status]++;
+   let message,kind;
+   if(receipts.length===1){const r=receipts[0];kind=r.status==='synced'||r.status==='local'?'ok':r.status==='pending'?'wait':'error';
+    message=r.status==='synced'?'Cambios guardados y confirmados por Supabase.':r.status==='local'?'Cambios guardados en este dispositivo (modo demostración). No se enviaron a Supabase.':r.status==='pending'?'Cambios guardados localmente. La sincronización con Supabase aún está pendiente.':r.status==='conflict'?'No se confirmó el guardado en Supabase: hay un conflicto. Revisá Conflictos de sincronización.':r.reason||'No se pudo guardar.';
+   }else{
+    kind=counts.error||counts.conflict?'error':counts.pending?'wait':'ok';message=counts.synced+' confirmados por Supabase · '+counts.local+' guardados en modo demostración · '+counts.pending+' pendientes · '+counts.conflict+' conflictos · '+counts.error+' fallidos.';
+   }
+   if(extra&&kind!=='error')message+=' '+extra;
+   return {kind,message,after:()=>{if(me?.id===owner)render()}};
+  }finally{for(const r of receipts)if(r.op)explicitSaveReceipts.delete(r.op)}
+ });
+}
+function saveExplicit(title,kind,data,id){return saveExplicitRows(title,[{kind,data,id}])}
 function log(action,area,detail=''){if(typeof uiSpanish==='function'){action=uiSpanish(action);area=uiSpanish(area)}if(me&&cloudConfigured&&!cloudConnected)return;if(me&&sb){sb.rpc('sitra_event',{action_name:action,area_name:area,detail_text:detail}).then(()=>{});return}if(me&&!cloudConfigured)save('audit',{actor:me.name,action,area,detail,at:now()},uid(),false,true)}
 function seed(){if(Object.keys(db.items).length)return;[['EXP-2026-001','Rendición de movilidad',185000,'Tesorería','Pendiente','2026-12-16'],['EXP-2026-002','Orden de pago',320500,'Contaduría','En otra oficina','2026-12-22'],['EXP-2026-003','Compra de insumos',98000,'Tesorería','Rendido','2026-12-20'],['EXP-2026-004','Fondo permanente',450000,'Rendición de Cuentas','En revisión','2026-12-23']].forEach((r,i)=>{let id='00000000-0000-4000-8000-00000000000'+i;db.items[id]={id,kind:'record',data:{expediente:r[0],fecha:'2026-12-14',concepto:r[1],importe:r[2],oficina:r[3],estado:r[4],vencimiento:r[5]},rev:0,updated:now()}});persist()}
 async function sync(report){
@@ -46,10 +88,10 @@ async function sync(report){
       if(p)db.queue=db.queue.filter(x=>x.op!==a.op);
       else{let later=db.queue.find(x=>x.id===a.row.id);if(later){later.base_rev=a.row.rev;later.rev=a.row.rev}}
       if(!server[a.row.id]||Number(server[a.row.id].rev)<=Number(a.row.rev))server[a.row.id]=a.row;
-      setConflictRetryResult(a.op,'synced');
+      setConflictRetryResult(a.op,'synced');settleExplicitSave(a.op,'synced');
     }
     for(let c of result.conflicts||[]){
-      setConflictRetryResult(c.op,'failed',c.reason==='revision'?'La revisión volvió a cambiar; compará las versiones.':String(c.reason||'Supabase no aceptó el cambio.'));
+      settleExplicitSave(c.op,'conflict',String(c.reason||''));setConflictRetryResult(c.op,'failed',c.reason==='revision'?'La revisión volvió a cambiar; compará las versiones.':String(c.reason||'Supabase no aceptó el cambio.'));
       let p=db.queue.find(x=>x.op===c.op);if(!p)continue;
       if(!db.conflicts.some(x=>x.op===c.op))db.conflicts.push({...c,local:p});
       db.queue=db.queue.filter(x=>x.op!==c.op);
@@ -58,7 +100,7 @@ async function sync(report){
     for(let q of db.queue)server[q.id]=q;
     db.items=server;
     let changed=before!==JSON.stringify(db.items);
-    lastSync=now();cloudOffline=false;cloudConnected=true;rememberLease();persist();step(90,"Guardando datos locales y verificando pendientes");
+    lastSync=now();cloudOffline=false;cloudConnected=true;rememberLease();persist();if(route==='user')void fetchProfileOffices();step(90,"Guardando datos locales y verificando pendientes");
     const lostRoute=!allowed(route);if(lostRoute){route='home';rememberRoute()}
     if(lostRoute||((changed||roleChanged||wasOffline)&&!document.querySelector('dialog[open]')&&!$('#search')?.matches(':focus')&&['home','records','bell','audit','users'].includes(route)))render();else status();if(typeof mountTools==='function'){settings={...defs,...(list('config')[0]||{})};mountTools()}
     if(db.queue.length>0&&changes.length>0)syncAgain=true;
@@ -315,7 +357,7 @@ function signupCode(email){
   }catch{toast('No se pudo verificar el código. Revisalo o solicitá uno nuevo.',true);signupCode(email)}
  },'Verificar');
 }
-function passwordPrompt(title,session){modal(title,field('Nueva contraseña (mínimo 12 caracteres)','np','','password','minlength="12" required'),async()=>{let password=$('#np').value;if(password.length<12){toast('La contraseña debe tener al menos 12 caracteres.',true);return passwordPrompt(title,session)}try{let {error}=await sb.auth.updateUser({password});if(error)throw error;toast('Contraseña actualizada');await startCloud(session)}catch(err){toast(err.message,true);passwordPrompt(title,session)}},'Guardar');const d=$('#modal'),previous=d.onclose;d.onclose=()=>{if(d.returnValue==='ok')previous();else sb.auth.signOut().catch(()=>{})}}
+function passwordPrompt(title,session){modal(title,field('Nueva contraseña (mínimo 12 caracteres)','np','','password','minlength="12" required'),async()=>{let password=$('#np').value;if(password.length<12)return runSaveProcess('Guardando contraseña',()=>({kind:'error',message:'La contraseña debe tener al menos 12 caracteres.',after:()=>passwordPrompt(title,session)}));return runSaveProcess('Guardando contraseña',async p=>{p.step(50,'Actualizando la contraseña en Supabase');const {error}=await sb.auth.updateUser({password});if(error)return {kind:'error',message:error.message,after:()=>passwordPrompt(title,session)};return {message:'Contraseña actualizada y confirmada por Supabase.',after:()=>startCloud(session)}})},'Guardar');const d=$('#modal'),previous=d.onclose;d.onclose=()=>{if(d.returnValue==='ok')previous();else sb.auth.signOut().catch(()=>{})}}
 function recover(){if(!cloudAuthReady())return;modal('Recuperar contraseña','<p>Ingresá el correo de tu cuenta.</p>'+field('Correo electrónico','recoverEmail',validAuthEmail($('#email')?.value)||'','email','required'),async()=>{let email=validAuthEmail($('#recoverEmail').value);if(!email)return toast('Ingresá un correo válido.',true);try{let {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:authRedirect()});if(error)throw error;modal('Solicitud enviada','<p>Si corresponde, recibirás las instrucciones por correo. Revisá también Spam.</p>')}catch(err){toast('No se pudo solicitar el recupero: '+err.message,true)}},'Enviar instrucciones')}
 
 async function logout(){
@@ -358,17 +400,86 @@ function showTable(h,rs,cols,k,acts,fs=[]){$('#content').innerHTML=h+'<div id="t
 function toggleSelect(id,on){on?selected.add(id):selected.delete(id);renderTable()}function selectPage(on){currentPageRows().forEach(r=>on?selected.add(r.id):selected.delete(r.id));renderTable()}function selectAll(){if(currentRows.every(r=>selected.has(r.id)))currentRows.forEach(r=>selected.delete(r.id));else currentRows.forEach(r=>selected.add(r.id));renderTable()}function deleteSelected(){if(!selected.size)return toast('Seleccioná registros',true);ask('Eliminar seleccionados','Se eliminarán '+selected.size+' registros.',()=>{selected.forEach(id=>{if(db.items[id]?.kind==='record')save('record',db.items[id].data,id,true)});selected.clear();render()})}
 function records(){showTable(heading('Registros','Formulario unificado de expedientes y rendiciones',btn('Estados','settings','newState()')+btn('Nuevo registro','plus','editRecord()','primary')),list('record'),recordCols(),'record',r=>ib('info',"viewRecord('"+r.id+"')",'Ver')+ib('edit',"editRecord('"+r.id+"')",'Editar')+ib('trash',"remove('record','"+r.id+"')",'Eliminar'),states().map(x=>x[0]))}
 function viewRecord(id){let r=list('record').find(x=>x.id===id);modal('Detalle del registro',recordCols().map(([k,l])=>'<p><b>'+e(l)+':</b> '+e(val(r,k)||'—')+'</p>').join(''),null,'Cerrar')}
-function newState(){modal('Nuevo estado',field('Nombre','sn','','text','required')+field('Color','sc','#1686be','color'),()=>{let name=$('#sn').value.trim();if(states().some(x=>norm(x[0])===norm(name)))return toast('Estado duplicado',true);save('state',{name,color:$('#sc').value});render()},'Guardar')}
-function editRecord(id){let r=list('record').find(x=>x.id===id)||{}, extras=recordCols().filter(([k])=>k.startsWith('extra:'));modal(id?'Editar registro':'Nuevo registro',catalogField('Expediente / identificador','exp','expediente',r.expediente,true)+field('Fecha','fecha',r.fecha||date(),'date')+field('Concepto','concepto',r.concepto)+field('Importe','importe',r.importe??0,'number','min="0" step="0.01"')+catalogField('Oficina','oficina','oficina',r.oficina||'Tesorería')+sel('Estado','estado',states().map(x=>x[0]),r.estado)+field('Vencimiento','vencimiento',r.vencimiento,'date')+catalogField('Observaciones','obs','observaciones',r.observaciones)+catalogField('Hoja de origen','origen','origen',r.origen)+extras.map(([k,l],i)=>field(l,'extra'+i,val(r,k))).join(''),()=>{let d={expediente:$('#exp').value.trim(),fecha:$('#fecha').value,concepto:$('#concepto').value,importe:Number($('#importe').value),oficina:catalogCanonical('oficina',$('#oficina').value),estado:$('#estado').value,vencimiento:$('#vencimiento').value,observaciones:catalogCanonical('observaciones',$('#obs').value),origen:catalogCanonical('origen',$('#origen').value),extra:Object.fromEntries(extras.map(([k],i)=>[k.slice(6),$('#extra'+i).value]))};if(!d.expediente)return toast('Ingresá un identificador',true);if(list('record').some(x=>x.id!==id&&norm(x.expediente)===norm(d.expediente)))return toast('Identificador duplicado',true);save('record',d,id);render();toast('Registro guardado')},'Guardar')}
+function newState(){modal('Nuevo estado',field('Nombre','sn','','text','required')+field('Color','sc','#1686be','color'),()=>{let name=$('#sn').value.trim();if(!name)return saveValidationError('Ingresá un nombre.');if(states().some(x=>norm(x[0])===norm(name)))return saveValidationError('Estado duplicado.');return saveExplicit('Guardando estado','state',{name,color:$('#sc').value})},'Guardar')}
+function editRecord(id){let r=list('record').find(x=>x.id===id)||{}, extras=recordCols().filter(([k])=>k.startsWith('extra:'));modal(id?'Editar registro':'Nuevo registro',catalogField('Expediente / identificador','exp','expediente',r.expediente,true)+field('Fecha','fecha',r.fecha||date(),'date')+field('Concepto','concepto',r.concepto)+field('Importe','importe',r.importe??0,'number','min="0" step="0.01"')+catalogField('Oficina','oficina','oficina',r.oficina||'Tesorería')+sel('Estado','estado',states().map(x=>x[0]),r.estado)+field('Vencimiento','vencimiento',r.vencimiento,'date')+catalogField('Observaciones','obs','observaciones',r.observaciones)+catalogField('Hoja de origen','origen','origen',r.origen)+extras.map(([k,l],i)=>field(l,'extra'+i,val(r,k))).join(''),()=>{let d={expediente:$('#exp').value.trim(),fecha:$('#fecha').value,concepto:$('#concepto').value,importe:Number($('#importe').value),oficina:catalogCanonical('oficina',$('#oficina').value),estado:$('#estado').value,vencimiento:$('#vencimiento').value,observaciones:catalogCanonical('observaciones',$('#obs').value),origen:catalogCanonical('origen',$('#origen').value),extra:Object.fromEntries(extras.map(([k],i)=>[k.slice(6),$('#extra'+i).value]))};if(!d.expediente)return saveValidationError('Ingresá un identificador.');if(list('record').some(x=>x.id!==id&&norm(x.expediente)===norm(d.expediente)))return saveValidationError('Identificador duplicado.');return saveExplicit('Guardando registro','record',d,id)},'Guardar')}
 function remove(kind,id){ask('Eliminar','La eliminación se sincroniza mediante una marca persistente.',()=>{save(kind,db.items[id].data,id,true);selected.delete(id);render()})}
 function users(){let rs=sb?list('user_view'):[{id:'demo-admin',name:me.name,email:me.email,role:me.role,active:true},...list('account')];showTable(heading('Usuarios','Gestión de cuentas',!sb?btn('Nuevo usuario demo','plus','editUser()','primary'):''),rs,userCols,'user',r=>r.id==='demo-admin'?'—':ib('edit',"editUser('"+r.id+"')",'Editar')+(!sb?ib('trash',"remove('account','"+r.id+"')",'Eliminar'):''))}
-function editUser(id){let r=(sb?list('user_view'):list('account')).find(x=>x.id===id)||{};modal('Usuario',field('Nombre','un',r.name,'text','required')+field('Correo','ue',r.email,'email','required')+sel('Rol','ur',['Contable','Referente','SuperAdmin'],r.role)+sel('Estado','ua',['Activo','Inactivo'],r.active===false?'Inactivo':'Activo'),async()=>{let d={name:$('#un').value,email:$('#ue').value,role:$('#ur').value,active:$('#ua').value==='Activo'};if(sb){let {error}=await sb.rpc('sitra_admin_profile',{target:id,new_role:d.role,new_active:d.active,new_name:d.name});if(error)return toast(error.message,true);sync()}else save('account',d,id);render()},'Guardar')}
+function editUser(id){let r=(sb?list('user_view'):list('account')).find(x=>x.id===id)||{};modal('Usuario',field('Nombre','un',r.name,'text','required')+field('Correo','ue',r.email,'email','required')+sel('Rol','ur',['Contable','Referente','SuperAdmin'],r.role)+sel('Estado','ua',['Activo','Inactivo'],r.active===false?'Inactivo':'Activo'),async()=>{let d={name:$('#un').value,email:$('#ue').value,role:$('#ur').value,active:$('#ua').value==='Activo'};if(!d.name.trim()||!validAuthEmail(d.email))return saveValidationError('Completá nombre y correo válido.');if(sb)return runSaveProcess('Guardando usuario',async p=>{if(!navigator.onLine)throw Error('La administración de usuarios requiere conexión. No se guardaron cambios.');if(d.email!==r.email)throw Error('No se permite cambiar el correo de una cuenta de Supabase desde esta pantalla.');p.step(50,'Enviando los cambios a Supabase');const {error}=await sb.rpc('sitra_admin_profile',{target:id,new_role:d.role,new_active:d.active,new_name:d.name});if(error)throw error;p.step(80,'Verificando la cuenta actualizada');try{await waitProcess(()=>!syncing,6000);await sync();const updated=list('user_view').find(u=>u.id===id);if(cloudConnected&&updated?.role===d.role&&updated?.active===d.active&&updated?.name===d.name)return {message:'Usuario actualizado y confirmado por Supabase.',after:()=>{if(me)render()}}}catch{}return {kind:'wait',message:'Supabase respondió al cambio, pero todavía no se pudo verificar la cuenta actualizada. Revisá Usuarios después de sincronizar.',after:()=>{if(me)render()}}});return saveExplicit('Guardando usuario','account',d,id)},'Guardar')}
 function roles(){$('#content').innerHTML=heading('Roles y permisos','SuperAdmin: acceso completo')+'<div class="grid2" style="margin-top:18px">'+['Referente','Contable'].map(r=>'<section class="panel"><h2>'+r+'</h2>'+modules.filter(m=>!['settings','shield','audit','integrations'].includes(m[0])).map(m=>'<label class="field"><input type="checkbox" data-role="'+r+'" value="'+m[0]+'" '+((list('permission').find(x=>x.role===r)?.modules||perms[r]).includes(m[0])?'checked':'')+'> '+m[1]+'</label>').join('')+btn('Guardar permisos','check',"saveRole('"+r+"')",'primary')+'</section>').join('')+'</div>'}
-function saveRole(role){save('permission',{role,modules:[...document.querySelectorAll('[data-role="'+role+'"]:checked')].map(x=>x.value)},role==='Referente'?'00000000-0000-4000-8000-000000000021':'00000000-0000-4000-8000-000000000022');toast('Permisos guardados')}
-function profile(){let p=list('profile').find(x=>x.userId===me.id)||{};$('#content').innerHTML=heading('Mi perfil','Datos profesionales y cuenta')+'<section class="panel" style="margin-top:18px"><div class="profile">'+avatar()+'<div><h2>'+e(me.name)+'</h2><p>'+e(me.email)+' · '+e(me.role)+'</p><button onclick="photo()">Cambiar foto</button></div></div>'+field('Nombre profesional','pn',p.name||me.name)+field('Matrícula / legajo','pl',p.legajo)+field('Cargo','pc',p.cargo)+field('Oficina','po',p.oficina)+btn('Guardar','check','saveProfile()','primary')+' '+btn('Cambiar contraseña','shield','changePassword()')+'</section>'}
-function saveProfile(){let p=list('profile').find(x=>x.userId===me.id)||{};save('profile',{...p,userId:me.id,name:$('#pn').value,legajo:$('#pl').value,cargo:$('#pc').value,oficina:$('#po').value},p.id||(sb?me.id:'00000000-0000-4000-8000-000000000030'));render()}
+function saveRole(role){return saveExplicit('Guardando permisos','permission',{role,modules:[...document.querySelectorAll('[data-role="'+role+'"]:checked')].map(x=>x.value)},role==='Referente'?'00000000-0000-4000-8000-000000000021' :'00000000-0000-4000-8000-000000000022')}
+// Profile offices are editable and cached in the already account-scoped local DB.
+const cleanProfileOffice=value=>String(value??'').normalize('NFC').trim().replace(/\s+/g,' ').slice(0,200);
+const profileOfficeKey=value=>norm(cleanProfileOffice(value));
+function uniqueProfileOffices(...sources){
+  const names=new Map();
+  for(const source of sources){
+    if(!Array.isArray(source))continue;
+    for(const value of source){
+      if(typeof value!=='string')continue;
+      const name=cleanProfileOffice(value),id=profileOfficeKey(name);
+      if(id&&!names.has(id))names.set(id,name);
+    }
+  }
+  return [...names.values()].sort((a,b)=>a.localeCompare(b,'es',{sensitivity:'base'}));
+}
+function profileOfficeCanonical(value){
+  const name=cleanProfileOffice(value),id=profileOfficeKey(name);
+  return uniqueProfileOffices(db.officeCatalog).find(x=>profileOfficeKey(x)===id)||name;
+}
+function rememberProfileOffice(value){
+  const names=uniqueProfileOffices(db.officeCatalog,[value]);
+  if(JSON.stringify(names)!==JSON.stringify(db.officeCatalog||[])){db.officeCatalog=names;persist()}
+  refreshProfileOfficeOptions();
+}
+function profileOfficeOptions(current){
+  const id=profileOfficeKey(current),names=uniqueProfileOffices(db.officeCatalog,[current]);
+  return '<option value="none"'+(!id?' selected':'')+'>Sin oficina asignada</option>'+
+    names.map(name=>'<option value="'+e('office:'+profileOfficeKey(name))+'"'+(profileOfficeKey(name)===id?' selected':'')+'>'+e(name)+'</option>').join('')+
+    '<option value="new">Nueva oficina / editar</option>';
+}
+function profileOfficeField(current){
+  return '<label class="field">Elegir oficina<select id="profile-office-select" aria-describedby="profile-office-help">'+profileOfficeOptions(current)+'</select></label>'+
+    field('Oficina (editable)','po',current,'text','maxlength="200" autocomplete="organization" aria-describedby="profile-office-help"')+
+    '<p id="profile-office-help" class="muted">Seleccioná una oficina existente o escribí una nueva. Al guardar, quedará disponible para elegirla nuevamente.</p>';
+}
+function refreshProfileOfficeOptions(){
+  const select=$('#profile-office-select'),input=$('#po');if(!select||!input||route!=='user')return;
+  // Do not overwrite the current value, even during an asynchronous refresh.
+  select.innerHTML=profileOfficeOptions(input.value);
+}
+let profileOfficeFetch=null,profileOfficeFetchedAt=0,profileOfficeFetchedFor='';
+async function fetchProfileOffices(){
+  if(!cloudConfigured||!cloudConnected||!sb||!me||accountPending||route!=='user')return;
+  const actor=me.id,actorKey=key,client=sb,stamp=Date.now(),scope=actorKey+':'+actor;
+  if(profileOfficeFetch?.scope===scope||profileOfficeFetchedFor===scope&&stamp-profileOfficeFetchedAt<30000)return;
+  const pending={scope};profileOfficeFetch=pending;profileOfficeFetchedFor=scope;profileOfficeFetchedAt=stamp;
+  try{
+    const {data,error}=await client.rpc('sitra_profile_offices');
+    if(error||!Array.isArray(data)||!me||me.id!==actor||key!==actorKey||client!==sb)return;
+    const names=uniqueProfileOffices(data,db.officeCatalog);
+    if(JSON.stringify(names)!==JSON.stringify(db.officeCatalog||[])){db.officeCatalog=names;persist()}
+    profileOfficeFetchedAt=Date.now();profileOfficeFetchedFor=scope;
+    refreshProfileOfficeOptions();
+  }catch{}finally{if(profileOfficeFetch===pending)profileOfficeFetch=null}
+}
+function bindProfileOffice(){
+  const select=$('#profile-office-select'),input=$('#po');if(!select||!input)return;
+  select.addEventListener('change',()=>{
+    if(select.value==='none'){input.value='';return}
+    if(select.value==='new'){input.focus();input.select?.();return}
+    const selected=uniqueProfileOffices(db.officeCatalog,[input.value]).find(x=>'office:'+profileOfficeKey(x)===select.value);
+    if(selected)input.value=selected;
+  });
+  input.addEventListener('input',()=>{
+    const id=profileOfficeKey(input.value),existing=uniqueProfileOffices(db.officeCatalog).some(x=>profileOfficeKey(x)===id);
+    select.value=id?(existing?'office:'+id:'new'):'none';
+  });
+  void fetchProfileOffices();
+}
+function profile(){let p=list('profile').find(x=>x.userId===me.id)||{};$('#content').innerHTML=heading('Mi perfil','Datos profesionales y cuenta')+'<section class="panel" style="margin-top:18px"><div class="profile">'+avatar()+'<div><h2>'+e(me.name)+'</h2><p>'+e(me.email)+' · '+e(me.role)+'</p><button onclick="photo()">Cambiar foto</button></div></div>'+field('Nombre profesional','pn',p.name||me.name)+field('Matrícula / legajo','pl',p.legajo)+field('Cargo','pc',p.cargo)+profileOfficeField(p.oficina||'')+btn('Guardar','check','saveProfile()','primary')+' '+btn('Cambiar contraseña','shield','changePassword()')+'</section>';bindProfileOffice()}
+async function saveProfile(){const owner=me?.id,ownerKey=key;let p=list('profile').find(x=>x.userId===me.id)||{},office=typeof profileOfficeCanonical==='function'?profileOfficeCanonical($('#po').value):$('#po').value;const ok=await saveExplicit('Guardando perfil','profile',{...p,userId:me.id,name:$('#pn').value,legajo:$('#pl').value,cargo:$('#pc').value,oficina:office},p.id||(sb?me.id:'00000000-0000-4000-8000-000000000030'));if(ok&&me?.id===owner&&key===ownerKey&&typeof rememberProfileOffice==='function')rememberProfileOffice(office);return ok}
 function photo(){let i=document.createElement('input');i.type='file';i.accept='image/png,image/jpeg,image/webp';i.onchange=()=>{let f=i.files[0];if(!f||f.size>500000)return toast('Máximo 500 KB',true);let rd=new FileReader();rd.onload=()=>{let p=list('profile').find(x=>x.userId===me.id)||{};save('profile',{...p,userId:me.id,photo:rd.result},p.id||(sb?me.id:'00000000-0000-4000-8000-000000000030'));render()};rd.readAsDataURL(f)};i.click()}
-function changePassword(){if(!sb)return toast('Requiere Supabase',true);modal('Cambiar contraseña',field('Nueva contraseña','np','','password','minlength="12" required'),async()=>{let {error}=await sb.auth.updateUser({password:$('#np').value});toast(error?error.message:'Contraseña actualizada',!!error)},'Guardar')}
+function changePassword(){if(!sb)return toast('Requiere Supabase',true);modal('Cambiar contraseña',field('Nueva contraseña','np','','password','minlength="12" required'),()=>{const password=$('#np').value;return runSaveProcess('Guardando contraseña',async p=>{if(password.length<12)throw Error('La contraseña debe tener al menos 12 caracteres.');if(!navigator.onLine)throw Error('El cambio de contraseña requiere conexión.');p.step(50,'Actualizando la contraseña en Supabase');const {error}=await sb.auth.updateUser({password});if(error)throw error;return {message:'Contraseña actualizada y confirmada por Supabase.'}})},'Guardar')}
 function notices(){showTable(heading('Notificaciones','Bandeja y comunicaciones',btn('Nueva notificación','plus','editNotice()','primary'))+'<section id="sitra-chat-private-notices" hidden></section>',notifications().map(n=>({...n,read:(n.readBy||[]).includes(me.email)?'Leída':'Nueva'})),noticeCols,'notification',r=>ib('check',"readNotice('"+r.id+"')",'Marcar leída')+((r.from===me.email||me.role==='SuperAdmin')?ib('edit',"editNotice('"+r.id+"')",'Editar')+ib('trash',"remove('notification','"+r.id+"')",'Eliminar'):''),['Leída','Nueva']);if(typeof SitraChat!=='undefined')SitraChat.mountNotices()}
 function readNotice(id){let n=list('notification').find(x=>x.id===id);save('notification',{...n,readBy:[...new Set([...(n.readBy||[]),me.email])]},id);render()}
 function noticeRecipients(){
@@ -404,12 +515,9 @@ function editNotice(id){
  '<label class="field">Mensaje<textarea id="nm" required>'+e(n?.message)+'</textarea></label><p class="muted">El envío de correo depende de la configuración del servicio.</p>',()=>{
   if(me?.id!==sender||!allowed('bell'))return;
   const title=$('#nt').value.trim(),message=$('#nm').value.trim(),to=targets();
-  if(!title||!message||!to.length)return toast('Completá el asunto, el mensaje y los destinatarios.',true);
+  if(!title||!message||!to.length)return saveValidationError('Completá el asunto, el mensaje y los destinatarios.');
   const created=n?.created||now();
-  for(const recipient of to){
-   if(!save('notification',{title,to:recipient,message,from:n?.from||me.email,created,readBy:[]},n?.id))break;
-  }
-  render();
+  return saveExplicitRows('Guardando notificación',to.map(recipient=>({kind:'notification',id:n?.id,data:{title,to:recipient,message,from:n?.from||me.email,created,readBy:[]}})),'El estado de entrega por correo no se confirma en este guardado.');
  },n?'Guardar cambios':'Enviar');
  $('#modal').returnValue='';
  const all=$('#noticeAll'),manual=$('#noticeManual'),count=$('#noticeCount');
@@ -425,7 +533,7 @@ function editNotice(id){
 }
 function audit(){showTable(heading('Auditoría','Registro de eventos · hora Argentina'),list('audit').map(r=>({...r,action:typeof uiSpanish==='function'?uiSpanish(r.action):r.action,area:typeof uiSpanish==='function'?uiSpanish(r.area):r.area})).sort((a,b)=>b.at.localeCompare(a.at)),auditCols,'audit',null)}
 function system(){let h=heading('Sistema','Configuración exclusiva del SuperAdmin')+'<div class="tabs" style="margin:18px 0">'+['Detalles','Zona horaria','Respaldo','Actualizaciones','Calculín'].map(x=>'<button class="'+(tab===x?'active':'secondary')+'" onclick="tab=\''+x+'\';system()">'+x+'</button>').join('')+'</div><section class="panel">';if(tab==='Detalles')h+=(typeof SitraChat!=='undefined'?SitraChat.settingsHtml():'')+field('Título','st',settings.title)+field('Subtítulo','ss',settings.subtitle)+field('Logo','sl',settings.logo)+field('Favicon','sf',settings.favicon)+field('Icono app (referencia)','si',settings.appIcon)+field('Footer','sft',settings.footer)+btn('Guardar','check','saveSettings()','primary')+(typeof resetNoticePreference==='function'?btn('Reactivar aviso','refresh','resetNoticePreference()'):'');if(tab==='Zona horaria')h+='<h2>Argentina</h2><p>America/Argentina/Tucuman · UTC−03:00.</p>';if(tab==='Respaldo')h+='<h2>Respaldo local</h2><p>Registros, cola y conflictos. Para respaldo integral consultar README.</p>'+btn('Descargar JSON','download','backup()','primary');if(tab==='Actualizaciones')h+=updatePanel();if(tab==='Calculín')h+=assistantSettings();$('#content').innerHTML=h+'</section>';if(tab==='Actualizaciones')loadUpdateHistory();if(tab==='Detalles'&&typeof SitraChat!=='undefined')SitraChat.bindSettings()}
-function saveSettings(){save('config',{...(list('config')[0]||{}),title:$('#st').value,subtitle:$('#ss').value,logo:$('#sl').value,favicon:$('#sf').value,appIcon:$('#si').value,footer:$('#sft').value},'00000000-0000-4000-8000-000000000040');render()}
+function saveSettings(){return saveExplicit('Guardando configuración','config',{...(list('config')[0]||{}),title:$('#st').value,subtitle:$('#ss').value,logo:$('#sl').value,favicon:$('#sf').value,appIcon:$('#si').value,footer:$('#sft').value},'00000000-0000-4000-8000-000000000040')}
 function download(data,name,type){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500)}
 function backup(){download(JSON.stringify({version:C.version,at:now(),data:db},null,2),'sitra-respaldo.json','application/json');log('Exportar','Respaldo')}
 function exportRows(scope,state=tableState,filtered=currentRows){

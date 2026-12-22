@@ -139,3 +139,6 @@ body.dark .sitra-chat-receipt.read{color:#7ed9f0}
 .sitra-chat-office-filter{width:100%;min-width:0;font:inherit}
 .sitra-chat .sitra-chat-office{flex:0 0 100%;color:var(--muted);font-size:.75rem;overflow-wrap:anywhere}
 @media(max-width:700px){.sitra-chat .sitra-chat-office-label{grid-column:1/-1}}
+
+/* Calculín: label only responses confirmed by the external provider. */
+.calc-source{display:block;margin-top:8px;color:var(--muted);font-size:.72rem;overflow-wrap:anywhere}

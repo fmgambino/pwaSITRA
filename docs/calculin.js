@@ -68,12 +68,12 @@ function paintTools(){
 function toggleChat(){if(settings.assistantEnabled===false)return;chatOpen=!chatOpen;if(chatOpen){calcOpen=false;chatMood='happy'}else{stopTour();chatMood='sleepy'}paintTools()}
 function toggleCalculator(){calcOpen=!calcOpen;if(calcOpen){chatOpen=false;stopTour()}paintTools();if(calcOpen&&window.matchMedia?.("(pointer: fine)").matches)focusCalculatorInput()}
 function setMood(m){chatMood=m;if(moodTimer)clearTimeout(moodTimer);if(['happy','bored','fun'].includes(m))moodTimer=setTimeout(()=>{if(chatOpen&&!chatBusy&&tourIndex<0)setMood(m==='bored'?'sleepy':'bored')},45000);let avatar=document.querySelector('.chat-avatar'),fab=document.querySelector('.assistant-fab');for(let x of [avatar,fab])if(x){x.className=x.className.replace(/mood-\w+/g,'')+' mood-'+m}}
-function chatMarkup(){let remote=settings.assistantRemote&&cloudConfigured;return '<section class="floating-panel chat-panel" aria-label="Calculín"><header class="float-header"><div class="chat-avatar mood-'+chatMood+'">'+faceSVG+'</div><div><b>Calculín</b><small>Asistente de SITRA · '+(remote?'IA opcional':'ayuda local')+'</small></div><button class="iconbtn" onclick="toggleChat()" aria-label="Cerrar chat">✕</button></header><div class="chat-messages" id="chatMessages" role="log" aria-live="polite">'+chatMessages.map(m=>'<div class="chat-bubble '+m.who+'">'+e(m.text)+'</div>').join('')+'</div>'+ (tourIndex>=0?'<div class="tour-controls"><b>Recorrido '+(tourIndex+1)+' / '+tourSteps.length+'</b><div><button onclick="tourMove(-1)" '+(tourIndex===0?'disabled':'')+'>Anterior</button><button class="primary" onclick="tourMove(1)">'+(tourIndex===tourSteps.length-1?'Finalizar':'Siguiente')+'</button><button onclick="stopTour();paintTools()">Salir</button></div></div>':'<div class="chat-suggestions"><button onclick="startTour()">Recorrido guiado</button><button onclick="quickHelp(\'registros\')">Crear registro</button><button onclick="quickHelp(\'exportar\')">Exportar</button></div>')+
+function chatMarkup(){let remote=settings.assistantRemote&&cloudConfigured;return '<section class="floating-panel chat-panel" aria-label="Calculín"><header class="float-header"><div class="chat-avatar mood-'+chatMood+'">'+faceSVG+'</div><div><b>Calculín</b><small>Asistente de SITRA · '+(remote?'IA opcional':'ayuda local')+'</small></div><button class="iconbtn" onclick="toggleChat()" aria-label="Cerrar chat">✕</button></header><div class="chat-messages" id="chatMessages" role="log" aria-live="polite">'+chatMessages.map(m=>'<div class="chat-bubble '+m.who+'">'+e(m.text)+(m.source?'<small class="calc-source">'+e(m.source)+'</small>':'')+'</div>').join('')+'</div>'+ (tourIndex>=0?'<div class="tour-controls"><b>Recorrido '+(tourIndex+1)+' / '+tourSteps.length+'</b><div><button onclick="tourMove(-1)" '+(tourIndex===0?'disabled':'')+'>Anterior</button><button class="primary" onclick="tourMove(1)">'+(tourIndex===tourSteps.length-1?'Finalizar':'Siguiente')+'</button><button onclick="stopTour();paintTools()">Salir</button></div></div>':'<div class="chat-suggestions"><button onclick="startTour()">Recorrido guiado</button><button onclick="quickHelp(\'registros\')">Crear registro</button><button onclick="quickHelp(\'exportar\')">Exportar</button></div>')+
  '<div class="voice-row"><label><input type="checkbox" '+(voiceEnabled?'checked':'')+' onchange="rememberCalcPrefs({voice:this.checked});if(!voiceEnabled)window.speechSynthesis?.cancel()"> Voz</label><button class="link" onclick="testVoice()">Probar voz</button></div>'+voiceSelector()+''+
  (remote?'<label class="remote-opt"><input type="checkbox" '+(allowRemote?'checked':'')+' onchange="allowRemote=this.checked"> Consultar IA externa si la ayuda local no alcanza. No incluí datos personales ni expedientes.</label>':'')+
  '<small class="remote-opt">Memoria local: probá «Decime Fer», «Tratame de usted» o «Borrá mi apodo».</small>'+
  '<form class="chat-compose" onsubmit="handleChat(event)"><input id="chatQuestion" maxlength="500" placeholder="Preguntame sobre SITRA…" autocomplete="off"><button class="primary" type="submit" '+(chatBusy?'disabled':'')+' aria-label="Enviar">➤</button></form></section>'}
-function pushChat(who,text){chatMessages.push({who,text:String(text).slice(0,2400)});if(chatMessages.length>60)chatMessages.shift();paintTools()}
+function pushChat(who,text,source=''){chatMessages.push({who,text:String(text).slice(0,2400),source});if(chatMessages.length>60)chatMessages.shift();paintTools()}
 function voiceSelector(){let voices=window.speechSynthesis?.getVoices?.()||[],es=voices.filter(v=>v.lang.toLowerCase().startsWith('es'));return es.length?'<label class="voice-row">Voz <select aria-label="Voz de Calculín" onchange="rememberCalcPrefs({voiceName:this.value})"><option value="">Automática (Argentina preferida)</option>'+es.map(v=>'<option value="'+e(v.name)+'" '+(voiceName===v.name?'selected':'')+'>'+e(v.name)+' ('+e(v.lang)+')</option>').join('')+'</select></label>':''}
 function speak(text,force=false){if((!voiceEnabled&&!force)||!window.speechSynthesis||typeof SpeechSynthesisUtterance==='undefined')return;try{speechSynthesis.cancel();let voices=speechSynthesis.getVoices(),female=/female|mujer|paulina|sabina|helena|monica|mónica|laura|lucia|lucía|sofia|sofía|valentina|camila|paloma/i,ar=voices.filter(v=>v.lang.toLowerCase()==='es-ar'),es=voices.filter(v=>v.lang.toLowerCase().startsWith('es'));let voice=voices.find(v=>v.name===voiceName)||ar.find(v=>female.test(v.name))||ar[0]||es.find(v=>female.test(v.name))||es[0];let u=new SpeechSynthesisUtterance(text);u.lang=voice?.lang||'es-AR';if(voice)u.voice=voice;u.rate=.94;u.pitch=1.13;u.onstart=()=>setMood('fun');u.onend=()=>setMood('happy');speechSynthesis.speak(u)}catch{}}
 function testVoice(){rememberCalcPrefs({voice:true});let voices=window.speechSynthesis?.getVoices()||[];let ar=voices.some(v=>v.lang.toLowerCase()==='es-ar');pushChat('assistant',ar?'Encontré una voz con acento argentino en este dispositivo.':'No detecté una voz argentina instalada. Voy a usar la voz en español disponible.');speak('¡Hola! Soy Calculín. Vamos a recorrer SITRA juntos.',true)}
@@ -102,7 +102,7 @@ async function askCalcRemote(q){
   throw new CalcRemoteIssue(body?.code||({404:'undeployed',401:'session',403:'session',429:'limit',503:'config'})[status]||'network');
  }
  if(typeof data.answer!=='string'||!data.answer.trim())throw new CalcRemoteIssue('empty');
- return data.answer.slice(0,2400)
+ return {answer:data.answer.slice(0,2400),source:'IA externa'+(typeof data.model==='string'&&/^gemini-[a-z0-9.-]+$/.test(data.model)?' · '+data.model:' · Gemini')}
 }
 const calcErrorText={
  undeployed:'La función Calculín todavía no está desplegada en Supabase.',
@@ -122,17 +122,17 @@ async function handleQuestion(q){
  if(chatBusy||settings.assistantEnabled===false)return;
  const account=currentToolUser(),epoch=calcEpoch;
  if(!account)return;pushChat('user',q);
- let answer=calcMemoryReply(q)||localHelp(q);
+ let answer=calcMemoryReply(q)||localHelp(q),source='';
  if(!answer&&allowRemote&&settings.assistantRemote){
   chatBusy=true;setMood('thinking');paintTools();
-  try{answer=await askCalcRemote(q)}
+  try{const remote=await askCalcRemote(q);answer=remote.answer;source=remote.source}
   catch(err){answer=(calcErrorText[err.calcCode]||calcErrorText.network)+' La ayuda local sigue disponible.'}
   finally{if(epoch===calcEpoch&&account===currentToolUser())chatBusy=false}
  }
  if(epoch!==calcEpoch||currentToolUser()!==account||settings.assistantEnabled===false)return;
  if(!answer){answer='Todavía no tengo una respuesta específica. Puedo explicar '+modules.filter(([k])=>allowed(k)).map(m=>m[1]).join(', ')+' y la calculadora.';setMood('bored')}
  else setMood(/error|no funciona/.test(norm(q))?'grump':'happy');
- pushChat('assistant',answer);speak(answer)
+ pushChat('assistant',answer,source);speak(answer)
 }
 function clearTourHighlight(){if(tourTarget){tourTarget.classList.remove('tour-focus');tourTarget=null}}
 function stopTour(){clearTourHighlight();tourIndex=-1;tourSteps=[];inspectedRoutes.clear();window.speechSynthesis?.cancel()}
