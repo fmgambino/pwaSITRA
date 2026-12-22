@@ -21,14 +21,17 @@ Deno.serve(async req=>{
   const body=await req.text();if(body.length>3000)return fail('sensitive',400);
   const input=JSON.parse(body),q=typeof input?.question==='string'?input.question.trim():'';
   if(!q||q.length>500||/@|\b\d{6,}\b|\b\d{2}-\d{8}-\d\b|https?:\/\//i.test(q))return fail('sensitive',400);
-  const api=env('GEMINI_API_KEY'),model=env('GEMINI_MODEL');
+  const api=env('GEMINI_API_KEY'),configured=env('GEMINI_MODEL').trim();
+  // Gemini 2.5 Flash-Lite requires legacy project eligibility. Use its
+  // current free-tier-capable successor without changing the stored secret.
+  const model=configured==='gemini-2.5-flash-lite'?'gemini-3.5-flash-lite':configured;
   if(!api||!/^gemini-[a-z0-9.-]+$/.test(model))return fail('config',503);
   const {data:reserved,error}=await db.rpc('sitra_reserve_ai',{target:p.id});
   if(error)return fail('provider',503);
   if(!reserved)return fail('limit',429);
-  let r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',signal:AbortSignal.timeout(15000),headers:{'x-goog-api-key':api,'Content-Type':'application/json'},body:JSON.stringify({systemInstruction:{parts:[{text:'Sos Calculín, asistente de ayuda de SITRA. Respondé en español argentino, sin solicitar datos sensibles, sin ejecutar acciones, sin inventar funciones ni permisos. No brindes asesoría contable o jurídica. Rol del usuario: '+p.role+'. '+toneHint(input.tone)+' '+detailHint(input.detail)+' Guía: '+facts}]},contents:[{role:'user',parts:[{text:q}]}],generationConfig:{maxOutputTokens:768,temperature:0.25}})});
+  let r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',signal:AbortSignal.timeout(15000),headers:{'x-goog-api-key':api,'Content-Type':'application/json'},body:JSON.stringify({systemInstruction:{parts:[{text:'Sos Calculín, asistente de ayuda de SITRA. Respondé en español argentino, sin solicitar datos sensibles, sin ejecutar acciones, sin inventar funciones ni permisos. No brindes asesoría contable o jurídica. Rol del usuario: '+p.role+'. '+toneHint(input.tone)+' '+detailHint(input.detail)+' Guía: '+facts}]},contents:[{role:'user',parts:[{text:q}]}],generationConfig:{maxOutputTokens:768,...(model.startsWith('gemini-3')?{}:{temperature:0.25})}})});
   if(!r.ok)return fail(upstreamError(r.status),r.status===429?429:502);
   let j=await r.json(),text=j.candidates?.[0]?.content?.parts?.filter((v:{thought?:boolean})=>!v.thought).map((v:{text?:string})=>v.text||'').join(' ').trim();
-  if(!text)return fail('empty',502);return answer({ok:true,answer:text.slice(0,2400)})
+  if(!text)return fail('empty',502);return answer({ok:true,answer:text.slice(0,2400),model})
  }catch(e){return e instanceof SyntaxError?fail('sensitive',400):fail('provider',502)}
 });
